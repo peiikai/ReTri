@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The in-game menu's Warp opens again with a save loaded (it showed "Load a save first.").
 - Linux: the game no longer crashes when two threads write to the same tracked page at once (seen with RADV, for
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
+- Setup and the start screen now refuse game files whose exefs and romfs are from two versions, and say which
+  (#138). 1.0.0's exefs with 1.1.0's romfs played until the guards took Zelda to the prison, then crashed.
 
 ## [0.1.2] - 2026-11-27
 
