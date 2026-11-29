@@ -26,6 +26,7 @@ timings in Tested on were measured in Link's Awakening. Re-check a default on Eo
 | Command buffers reset as soon as their submission completes (their shader scratch memory is otherwise kept per slot: out of memory on 4 GB) | PanVK | PanVK 25.2.7 (Mali-G610, RK3588), 26.2.4 (Indiedroid Nova 4 GB, RK3588S) | | `LARECOMP_VK_CB_EARLY_RESET` |
 | Branch stacks as variables instead of arrays | Intel | | #462 | `LARECOMP_VK_STACK_ARRAYS=1` gives arrays |
 | Placeholder colour attachment for depth-only passes | Intel | UHD 630 on Windows (a driver crash without it, #8, #46) | | `LARECOMP_VK_PLACEHOLDER_COLOR` |
+| `VK_EXT_extended_dynamic_state`'s feature enabled (RADV makes its PS epilog cache only with it: a driver crash at the first fragment shader that writes depth without it) | RADV | Mesa 26.3.1, RX 9070 XT and Radeon Vega (Ryzen 7 5700U): the crash after the Ganondorf fight (#137) | | `LARECOMP_VK_EDS_FEATURE` |
 | Guest heap as driver memory | RADV, PanVK | PanVK (Mali-G610), RADV | #564, #483 | `LARECOMP_VK_HEAP_DMABUF` |
 | fmin / fmax / saturate as the GPU's min / max / clamp | Android (every GPU) | Turnip and Qualcomm's driver (Adreno 830), in LASRecompAndroid | | `LARECOMP_VK_FAST_MINMAX` |
 | ASTC textures decoded on the CPU | Android emulator (MoltenVK driver) | API 35 image on an M3 Max | | `LARECOMP_VK_CPU_ASTC` |
