@@ -214,6 +214,7 @@ on a scratch save.
 | `LARECOMP_SPARKLE_FEED` | URL | macOS: Sparkle reads this appcast instead of the build's, and runs even in builds whose channel has no Update yet. |
 | `LARECOMP_SPARKLE_AUTOINSTALL` | `1` | macOS: an update Sparkle downloaded installs at once and the app restarts, as its Install and Relaunch button does (no window to click). |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
+| `LARECOMP_NO_OS_FONTS` | `1` | Use none of the OS's fonts for the game text, as on a Linux without any: the console's fonts in `fonts/`, else the bundled ones (BIZ UDPGothic, Noto Sans TC, DejaVu Sans). |
 
 ## Logging and diagnostics
 
