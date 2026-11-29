@@ -47,6 +47,8 @@ cp third_party/fonts/HyliaSerif/HyliaSerifBeta-Regular.otf "$APPDIR/usr/bin/"  #
 cp third_party/fonts/HyliaSerif/README.md "$APPDIR/usr/bin/HyliaSerif-README.md"
 cp third_party/fonts/BIZUDPGothic/BIZUDPGothic-Regular.ttf "$APPDIR/usr/bin/"  # (game text font on Linux, OFL)
 cp third_party/fonts/BIZUDPGothic/OFL.txt "$APPDIR/usr/bin/BIZUDPGothic-OFL.txt"
+cp third_party/fonts/NotoSansTC/NotoSansTC-Regular.ttf "$APPDIR/usr/bin/"  # (game text in Traditional Chinese, OFL)
+cp third_party/fonts/NotoSansTC/OFL.txt "$APPDIR/usr/bin/NotoSansTC-OFL.txt"
 cp third_party/fonts/DejaVu/DejaVuSans.ttf third_party/fonts/DejaVu/DejaVuSans-Bold.ttf "$APPDIR/usr/bin/"  # (last-resort fonts, free license)
 cp third_party/fonts/DejaVu/LICENSE "$APPDIR/usr/bin/DejaVu-LICENSE.txt"
 cp README.md LICENSE "$APPDIR/usr/bin/"  # (licenses and source links of the bundled components: README "License")
