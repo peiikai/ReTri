@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
 - Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
   caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
+- Vulkan: no more white dots along the edges of models and floors after the light burst when Zelda breaks out of
+  the crystal (#147, seen on an RX 9070 XT with Linux).
 
 ## [0.1.2] - 2026-11-27
 

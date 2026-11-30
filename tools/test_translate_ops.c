@@ -209,6 +209,38 @@ static int write_glsl(const char *dir) {
         }
         maxwell_free(s);
     }
+    {   // (fragment, GLSL) quad xor shuffles SHFL.BFLY lane 1 / 2 / 3 as subgroup quad swaps (maxwell_glsl_quad_ops,
+        // #147): the helper invocations beside the edge pixels take part in those
+        uint64_t sh[3];
+        for (int l = 1; l <= 3; l++)  // SHFL.BFLY PT, R(4+l), R4, l (immediate lane), 0x1f (immediate clamp)
+            sh[l - 1] = 0xef10000000000000ull | 3ull << 30 | 1ull << 28 | 1ull << 29 | 0x1full << 34 | 7ull << 48 |
+                        (uint64_t)l << 20 | PT_GUARD | 4ull << 8 | (uint64_t)(4 + l);
+        const Case qc = {.name = "SHFL.BFLY quad swaps (fragment)", .insn = {mov32i(4, 0x3f800000), sh[0], sh[1], sh[2], 0}};
+        uint64_t prog[16];
+        int m = program(&qc, prog);
+        uint8_t buf[0x80 + sizeof prog] = {0};
+        buf[0x30 + 0x48] = 0xF;
+        memcpy(buf + 0x80, prog, (size_t)m * 8);
+        bool qo = maxwell_glsl_quad_ops;
+        maxwell_glsl_quad_ops = true;
+        ShaderKey key = {0};
+        key.glsl = 1;
+        ShaderInfo *s = maxwell_translate(buf, 0x80 + (size_t)m * 8, STAGE_FRAGMENT, &key);
+        maxwell_glsl_quad_ops = qo;
+        fprintf(names, "%02d_frag %s\n", n + 1, qc.name);
+        if (!s->msl || !strstr(s->msl, "subgroupQuadSwapHorizontal(") || !strstr(s->msl, "subgroupQuadSwapVertical(") ||
+            !strstr(s->msl, "subgroupQuadSwapDiagonal(")) {
+            printf("FAIL %s: %s\n", qc.name, s->msl ? "no quad swap for each lane mask" : s->error);
+            bad++;
+        } else {
+            snprintf(path, sizeof path, "%s/%02d_frag.frag", dir, n + 1);
+            FILE *f = fopen(path, "w");
+            if (!f) { perror(path); return 2; }
+            fputs(s->msl, f);
+            fclose(f);
+        }
+        maxwell_free(s);
+    }
     fclose(names);
     printf("%d cases x 3 stages written to %s, %d translation failures\n", n, dir, bad);
     return bad != 0;

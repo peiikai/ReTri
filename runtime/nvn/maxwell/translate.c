@@ -33,6 +33,7 @@ bool maxwell_glsl_image_stores;  // compute SUST.B as storage image stores (exec
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
+bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps (exec.c: quad operations in fragment shaders)
 const uint8_t *maxwell_const_data;
 uint32_t maxwell_const_size;
 bool maxwell_gmem_mirror;
@@ -131,6 +132,7 @@ typedef struct {
     // GLSL (fields kept last: the MSL path's layout, including its out-of-range reg_used writes, is unchanged)
     bool glsl;               // emit Vulkan GLSL: dialect-specific constructs here, the rest via glsl_rewrite()
     bool quad_used;          // (GLSL) a quad swap through derivatives was emitted: the qswap helpers go in the prelude
+    bool quad_ops_used;      // (GLSL) a subgroup quad swap was emitted: GL_KHR_shader_subgroup_quad
     bool uses_gmem_store;    // STG present: the gmem buffer is not readonly
     uint32_t gatom_ops;      // (GLSL) RED / ATOM operations used (gatom_key bits): GMATOM_* functions in the prelude
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
@@ -2017,6 +2019,17 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             set_reg(c, d, t);
         } else if (c->glsl && maxwell_glsl_quad_deriv && c->stage == STAGE_FRAGMENT) {
             set_reg(c, d, R(a));  // (no subgroups in fragment shaders here) any other shuffle: the lane's own value
+        } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT && mode == 3 && bits(w, 28, 1) &&
+                   bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3) {
+            // A quad xor in a fragment shader (the game's own derivatives: the neighbour pixel's value) as a quad swap,
+            // like Metal's quad_shuffle_xor: Vulkan has the helper invocations beside a triangle's edge pixels take
+            // part in quad operations, but not in subgroupShuffleXor. RADV on an RX 9070 XT (RDNA4, Mesa 26.3.1) read
+            // garbage from them: white dots along triangle edges on models and floors after the light burst when Zelda
+            // breaks out of the crystal, until a reload (#147; not on Vega with the same Mesa).
+            static const char *const qs[] = {"", "subgroupQuadSwapHorizontal", "subgroupQuadSwapVertical", "subgroupQuadSwapDiagonal"};
+            sprintf(t, "%s(%s)", qs[bits(w, 20, 5)], R(a));
+            c->quad_ops_used = true;
+            set_reg(c, d, t);
         } else if (c->glsl && c->stage == STAGE_COMPUTE) {
             // (as the Metal compute branch below: C's clamp and segment mask; a source lane out of range reads the
             // lane's own value and clears Pd - EoW's reductions test Pd before adding.) Lanes are counted within a
@@ -2553,6 +2566,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
+    if (c->quad_ops_used) sp(&s, "#extension GL_KHR_shader_subgroup_quad : require\n");
     sp(&s, "%s", glsl_prelude + sizeof "#version 460\n" - 1);
     static int exact = -1;
     if (exact < 0) exact = getenv("LARECOMP_VK_EXACT_H2F") && atoi(getenv("LARECOMP_VK_EXACT_H2F")) != 0;
