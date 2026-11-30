@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
 - Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
   caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
+- After the right stick moved the camera, every conversation's camera cut straight to the talking view instead of
+  moving there (#134). A controller's stick never rests at exactly the centre, and the game took that as the
+  player still moving the camera. The sticks now have a small dead zone, as on the Switch.
 
 ## [0.1.2] - 2026-11-27
 
