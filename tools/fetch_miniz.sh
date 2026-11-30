@@ -10,7 +10,8 @@ DL=build/miniz-dl
 OUT=build/miniz
 mkdir -p "$DL"
 if [ ! -f "$DL/miniz-$VER.zip" ]; then  # (a .part file until it's whole: a download cut off partway is fetched again)
-    curl -fsSL --proto '=https' -o "$DL/miniz-$VER.zip.part" \
+    # (retries: GitHub's release downloads fail now and then, error 618 on the Windows runners several times a day)
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --proto '=https' -o "$DL/miniz-$VER.zip.part" \
         "https://github.com/richgel999/miniz/releases/download/$VER/miniz-$VER.zip"
     mv "$DL/miniz-$VER.zip.part" "$DL/miniz-$VER.zip"
 fi

@@ -25,11 +25,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Start screen: Back (B or Esc) no longer clears the selected row when there is nothing to go back to.
+- Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
+  font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
 - The in-game menu's Warp opens again with a save loaded (it showed "Load a save first.").
 - Vulkan, Turnip on Adreno 7xx (Android): fewer black specks along cut-out edges such as grass. From LAS Recomp,
   where it was tested on an Adreno 740; not yet tested in ReTri. `LARECOMP_VK_LATE_DEPTH=0` turns it off.
 - Linux: the game no longer crashes when two threads write to the same tracked page at once (seen with RADV, for
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
+- Setup and the start screen now refuse game files whose exefs and romfs are from two versions, and say which
+  (#138). 1.0.0's exefs with 1.1.0's romfs played until the guards took Zelda to the prison, then crashed.
+- Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
+  caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
+- Vulkan: no more white dots along the edges of models and floors after the light burst when Zelda breaks out of
+  the crystal (#147, seen on an RX 9070 XT with Linux).
+- Linux with AMD graphics: a rare race could leave a game thread stuck on a memory page until the game checked that
+  page again, a stutter or, if it never did, a freeze.
+- After the right stick moved the camera, every conversation's camera cut straight to the talking view instead of
+  moving there (#134). A controller's stick never rests at exactly the centre, and the game took that as the
+  player still moving the camera. The sticks now have a small dead zone, as on the Switch.
 
 ## [0.1.2] - 2026-11-27
 

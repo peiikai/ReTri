@@ -656,6 +656,7 @@ static void create_device(void) {
     if (budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
     bool vids_ext = has_ext(ep, ne, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
+    bool eds_ext = has_ext(ep, ne, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
 #ifdef VK_EXT_graphics_pipeline_library
     bool gpl_ext = has_ext(ep, ne, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                    has_ext(ep, ne, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
@@ -695,6 +696,9 @@ static void create_device(void) {
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT have_vids = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT};
     if (vids_ext) have_vids.pNext = have.pNext, have.pNext = &have_vids;
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT have_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    if (eds_ext) have_eds.pNext = have.pNext, have.pNext = &have_eds;
 #ifdef VK_EXT_graphics_pipeline_library
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT have_gpl = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
@@ -711,6 +715,7 @@ static void create_device(void) {
     if (pbin_ext) have_pbin.pNext = &have_m5, have_m5.pNext = have.pNext, have.pNext = &have_pbin;
 #endif
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
+    bool eds_feature = false;  // (set below, by driver: VK_EXT_extended_dynamic_state's feature enabled at device creation)
     {   // what the driver offers for building pipelines (one line, for #92 reports)
         VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
         VkPhysicalDeviceProperties2 pr = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drv};
@@ -732,6 +737,21 @@ static void create_device(void) {
         vkGetPhysicalDeviceProperties2(g_vk.phys, &pr);
         g_vk.driver_id = drv.driverID;
         g_qualcomm_driver = drv.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+        // VK_EXT_extended_dynamic_state's feature enabled by default on RADV (issue #137). The pipelines use its states
+        // through core Vulkan 1.3, which needs no feature. But RADV gives a fragment shader that writes depth or stencil
+        // a PS epilog when depth / stencil test enable is dynamic, and it makes the device's epilog cache only when this
+        // feature (or graphics pipeline library, shader object, or one of the dynamic blend / samples states) is on.
+        // Without it, the first draw with such a shader crashes inside the driver (radv_shader_part_cache_get on an
+        // empty cache: Mesa 26.3.1, RX 9070 XT, after the Ganondorf fight and leaving some houses and caves).
+        // LARECOMP_VK_EDS_FEATURE=0 / =1 turns it off / on.
+        {
+            const char *ef = getenv("LARECOMP_VK_EDS_FEATURE");
+            bool can = eds_ext && have_eds.extendedDynamicState;
+            eds_feature = can && (ef && *ef ? atoi(ef) != 0 : drv.driverID == VK_DRIVER_ID_MESA_RADV);
+            if (eds_feature || (ef && *ef))
+                LOG("[vk] extended dynamic state feature: %s (%s)\n", eds_feature ? "on" : can ? "off" : "not supported",
+                    ef && *ef ? "LARECOMP_VK_EDS_FEATURE" : "RADV makes its PS epilog cache only with it");
+        }
         // the heap as driver memory (exec.c guest_heap_dmabuf) by default: RADV, and PanVK (Mali-G610, Mesa 27.0-devel,
         // issue #483: an 81-minute run without faults, the Field 15 -> 21 fps, ~85% fewer uploads). PanVK's device name
         // is the GPU's ("Mali-G610 MC4"), hence the driver ID.
@@ -881,6 +901,12 @@ static void create_device(void) {
     VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT en_vids = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT, .vertexInputDynamicState = VK_TRUE};
     if (g_vk.vids) en_vids.pNext = f.pNext, f.pNext = &en_vids;
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT en_eds = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE};
+    if (eds_feature) {
+        en_eds.pNext = f.pNext, f.pNext = &en_eds;
+        ext[n_ext++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+    }
 #ifdef VK_KHR_pipeline_binary
     VkPhysicalDeviceMaintenance5FeaturesKHR en_m5 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR,
                                                      .maintenance5 = VK_TRUE};

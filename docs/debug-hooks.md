@@ -81,6 +81,7 @@ eowrecomp --play --data-dir ~/Games/ReTri --no-update-check --set resolution=2x
 | `LARECOMP_HOST_INPUT` | script (see below) | Scripted host input that goes through the bindings and menus like a player's: keys, controller buttons, typing, mouse, window resize, screenshots. |
 | `LARECOMP_BIND_TEST` | `frame:pad\|key:<input>:<host>,...` | Start a rebind capture of `<input>` (a `bind_*` name such as `a`, `zl`) at that frame and press `<host>` 90 frames later (`esc` cancels, `wait` times out). `frame:reset:pad\|key` resets to defaults. |
 | `LARECOMP_KBD_AUTO` | text | Answer the game's keyboard dialog (name entry) with this text at once. |
+| `LARECOMP_NO_STICK_DEAD` | 1 | Give the game the controller's sticks as SDL reads them, without the dead zone around the centre. |
 | `LARECOMP_PAD_TYPE` | `xbox`, `playstation` (or `ps`), other = Nintendo | Pretend the controller is of this family (button labels and confirm/back layout). |
 | `LARECOMP_SAVE_DIR` | folder | Use this folder for saves (`save_0/` with `save.meta`, `slot00`, `slot01`) instead of the normal save folder. Test runs should always set it to a scratch copy. |
 | `LARECOMP_SETTINGS` | file path | Use this settings file instead of `larecomp.ini`, so test runs never change the player's settings. |
@@ -120,7 +121,8 @@ Comma-separated entries, each starting with a frame:
 
 - `frame:key:<SDL key name>:frames`, `frame:pad:<button>:frames`: hold a key or controller button (names as in the
   `bind_*` lines of `larecomp.ini`, e.g. `Z`, `Keypad 0`, `south`, `ltrigger`).
-- `frame:lstick:<x>/<y>:frames`: hold the left stick at raw SDL units.
+- `frame:lstick:<x>/<y>:frames`, `frame:rstick:<x>/<y>:frames`: hold the left or right stick at raw SDL units (before
+  the dead zone).
 - `frame:sdlkey:<key>:frames`, `frame:sdlpad:<button>:frames`, `frame:sdlaxis:<axis>=<value>:frames`: send real SDL
   events, which reach menus and the on-screen keyboard first.
 - `frame:type:<text>`: type text as key events (`{Escape}` presses that key). No `,` or `:` in the text.
@@ -218,6 +220,7 @@ on a scratch save.
 | `LARECOMP_SPARKLE_FEED` | URL | macOS: Sparkle reads this appcast instead of the build's, and runs even in builds whose channel has no Update yet. |
 | `LARECOMP_SPARKLE_AUTOINSTALL` | `1` | macOS: an update Sparkle downloaded installs at once and the app restarts, as its Install and Relaunch button does (no window to click). |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
+| `LARECOMP_NO_OS_FONTS` | `1` | Use none of the OS's fonts for the game text, as on a Linux without any: the console's fonts in `fonts/`, else the bundled ones (BIZ UDPGothic, Noto Sans TC, DejaVu Sans). |
 
 ## Logging and diagnostics
 

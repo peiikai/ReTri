@@ -460,6 +460,11 @@ static void rom_index(void) {
         LOG("[fs] romfs: only %d of the game's %d files: the game files are incomplete (the romfs must be the full "
             "game's, extracted with the update applied for 1.0.1 and later)\n", rt_romfs_files,
             game_romfs_files(game_version()));
+    // (the start screen refuses these too: #138's 1.0.0 program with 1.1.0's romfs stopped at the prison)
+    rt_romfs_other = game_romfs_other_release(game_version(), g_romfs_dir);
+    if (rt_romfs_other)
+        LOG("[fs] romfs: version %s's, the program is version %s: game files of two versions\n", rt_romfs_other,
+            game_other_release_of(game_version()));
     uint64_t want = game_romfs_bytes(game_version());
     if (want && rt_romfs_bytes != want)
         LOG("[fs] romfs: %llu bytes in %d files, this version's are %llu: damaged or changed game files\n",
