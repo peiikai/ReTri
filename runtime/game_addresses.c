@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "rt.h"
 
@@ -218,6 +219,27 @@ int game_romfs_files(const GameVersion *v) {
     for (size_t i = 0; r && i < sizeof eow / sizeof *eow; i++)
         if (!strcmp(r, eow[i].release)) return eow[i].files;
     return 3836;  // (LA: every version)
+}
+
+const char *game_romfs_release(const GameVersion *v, const char *romfs_dir) {
+    // EoW's region_common/level/Field.elo has another size in each release, so one file tells a romfs's release. Issue
+    // #138: 1.0.0's program with 1.1.0's romfs (all 10965 files, a count above 1.0.0's) played until the guards took
+    // Zelda to the prison, then the game called a function their 1.1.0 actor file needs and 1.0.0 doesn't set up.
+    static const struct { const char *release; long long size; } eow[] = {
+        {"1.0.0", 2656912}, {"1.0.1", 2662880}, {"1.0.2", 2662608}, {"1.1.0", 2666160}};
+    if (!game_other_release_of(v) || !romfs_dir) return NULL;
+    char path[1200];
+    snprintf(path, sizeof path, "%s/region_common/level/Field.elo", romfs_dir);
+    struct stat st;
+    if (stat(path, &st) != 0) return NULL;
+    for (size_t i = 0; i < sizeof eow / sizeof *eow; i++)
+        if ((long long)st.st_size == eow[i].size) return eow[i].release;
+    return NULL;  // (a changed file: the other checks say so)
+}
+
+const char *game_romfs_other_release(const GameVersion *v, const char *romfs_dir) {
+    const char *r = game_romfs_release(v, romfs_dir), *mine = game_other_release_of(v);
+    return r && mine && strcmp(r, mine) ? r : NULL;
 }
 
 static const struct { uint64_t hash; uint8_t versions; } romfs_files[] = {

@@ -16,6 +16,7 @@ static uint64_t g_pc;      // a crash's host pc (0: a FATAL)
 int rt_romfs_files = -1;   // the game's own RomFS files (runtime/services/fs.c; -1: not read yet)
 uint64_t rt_romfs_bytes;   // their sizes summed (issue #391: one damaged file, every file there)
 int rt_romfs_missing;      // the game's files not found by name and size (#391: a renamed file keeps count and bytes)
+const char *rt_romfs_other;  // the romfs's release when it isn't the program's (game_romfs_other_release, #138)
 
 void rt_fatal_msg(const char *fmt, ...) {
     char b[512];
@@ -78,6 +79,11 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(what, sizeof what, "ReTri found %d of the game's %d files, and the game stopped when it needed "
                  "one that's missing. Copy your game files again so none are missing, then set them up again on the "
                  "start screen (System).", rt_romfs_files, want_files);
+    } else if (rt_romfs_other && game_other_release_of(game_version())) {
+        snprintf(head, sizeof head, "Your game files are of two versions");
+        snprintf(what, sizeof what, "The game's program (exefs) is version %s, but its romfs is version %s, and the "
+                 "game stopped where they differ. Extract both from the same version, then set them up again on the "
+                 "start screen (System).", game_other_release_of(game_version()), rt_romfs_other);
     } else if (has("doesn't fit its language")) {
         snprintf(head, sizeof head, "Your game files' text has been changed");
         snprintf(what, sizeof what, "The game's text for this language comes from another language (a translation "

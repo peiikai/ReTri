@@ -167,6 +167,12 @@ if ((argc == 3 || argc == 4) && !strcmp(argv[1], "romfs")) {
     printf("missing %d\n", game_romfs_check_end(c));
     return 0;
 }
+if (argc == 4 && !strcmp(argv[1], "release")) {  // release <exefs/main> <romfs folder>: its release, another one
+    const GameVersion *v = game_other_of_main(argv[2]);
+    const char *r = game_romfs_release(v, argv[3]), *o = game_romfs_other_release(v, argv[3]);
+    printf("%s %s\n", r ? r : "-", o ? o : "-");
+    return 0;
+}
 if (argc == 4 && !strcmp(argv[1], "hash")) {  // hash <path> <size>
     printf("%016llx\n", (unsigned long long)game_romfs_hash(argv[2], strtoull(argv[3], NULL, 10)));
     return 0;
@@ -288,6 +294,25 @@ others = [(n, (gc/'romfs'/n).stat().st_size if (gc/'romfs'/n).exists() else 9)
           for n in ('sdk', 'rtld', 'subsdk1', 'subsdk2', 'region_common/main', 'subsdk0')]
 assert romfs_check(bid0, others + [('main', copies[0][1]), ('main', copies[0][1] + 1)], gc) == (
     [f'odd {n} {z}' for n, z in others] + ['copy main', f'odd main {copies[0][1] + 1}'], 3836)
+
+# #138: a romfs of another release than the program (1.0.0's exefs, 1.1.0's romfs: all 10965 files), told by one
+# file's size (sparse files of those sizes here)
+field_sizes = {'1.0.0': 2656912, '1.0.1': 2662880, '1.0.2': 2662608, '1.1.0': 2666160}
+gm = tmp/'gm/romfs/region_common/level'
+gm.mkdir(parents=True)
+for b in builds:
+    main = tmp/f"flat_{b['key']}_{b['table']}"/'romfs'/'main'
+    for release, size in field_sizes.items():
+        with open(gm/'Field.elo', 'wb') as f:
+            f.truncate(size)
+        want = [release, '-' if release == b['release'] else release]
+        assert native('release', main, gm.parent.parent) == want, (b['release'], release)
+    with open(gm/'Field.elo', 'wb') as f:
+        f.truncate(1234)  # (a changed file: no release, the other checks name it)
+    assert native('release', main, gm.parent.parent) == ['-', '-']
+assert native('release', g0/'exefs/main', gm.parent.parent) == ['-', '-']  # (LA: not checked)
+(gm/'Field.elo').unlink()
+assert native('release', main, gm.parent.parent) == ['-', '-']
 
 bad = tmp/'bad.h'
 for content in ('', 'GA_ADDR(BAD, 123)\n', 'GA_ADDR(DUP, 0x123)\n'*2):
