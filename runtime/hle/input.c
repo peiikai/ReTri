@@ -189,7 +189,8 @@ void input_led_poll(void) {
 // Host keys / buttons held by a test script (LARECOMP_HOST_INPUT, input_frame): they go through the bindings
 static uint8_t test_keys[SDL_SCANCODE_COUNT];
 static _Atomic uint32_t test_pad;
-static _Atomic int32_t test_lx, test_ly;  // (a resting stick's drift: "lstick" in LARECOMP_HOST_INPUT)
+static _Atomic int32_t test_lx, test_ly, test_rx, test_ry;  // (a resting stick's drift: "lstick" / "rstick" in
+                                                             // LARECOMP_HOST_INPUT)
 
 static int held_key(int sc) { return sc > 0 && sc < SDL_SCANCODE_COUNT && (keys_down[sc] || test_keys[sc]); }
 
@@ -205,6 +206,20 @@ static void recompute_keyboard(void) {
     key_ry = (held_key(g_bind_key[BIND_RS_UP]) - held_key(g_bind_key[BIND_RS_DOWN])) * 32767;
 }
 
+// A controller stick as the Switch hands it to the game: 0 inside a dead zone around the centre, then scaled so the
+// stick still starts from 0 at its edge. A real stick never rests at exactly 0 (a DualSense at a few hundred, a worn
+// one at a few thousand), and SDL reads a stick as 0 only until it first moves. EoW's camera took the resting value
+// as the player still looking around: after the right stick's first use every conversation cut straight to the
+// talking view instead of moving there (#134).
+static int32_t clamp_axis(int32_t v) { return v > 32767 ? 32767 : v < -32767 ? -32767 : v; }
+#define STICK_DEAD 3277  // (10% of the range)
+static void stick_dead_zone(int32_t *x, int32_t *y) {
+    float fx = (float)*x, fy = (float)*y, m = sqrtf(fx * fx + fy * fy);
+    if (m <= STICK_DEAD) { *x = *y = 0; return; }
+    float k = (fminf(m, 32767.0f) - STICK_DEAD) / (32767.0f - STICK_DEAD) * 32767.0f / m;
+    *x = clamp_axis((int32_t)lrintf(fx * k)), *y = clamp_axis((int32_t)lrintf(fy * k));
+}
+
 // Controller buttons (and the triggers as buttons) -> Switch buttons through g_bind_pad; the sticks stay the sticks.
 static void recompute_pad(void) {
     uint32_t host = test_pad;
@@ -218,11 +233,15 @@ static void recompute_pad(void) {
     for (int i = 0; i < BIND_PAD_COUNT; i++)
         if ((unsigned)bind_pad_host(i) < PADB_HOST_COUNT && (host >> bind_pad_host(i) & 1)) b |= 1ull << i;
     pad_buttons = b;
-    if (!pad || host_test) { pad_lx = test_lx, pad_ly = test_ly, pad_rx = pad_ry = 0; return; }
-    pad_lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-    pad_ly = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-    pad_rx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
-    pad_ry = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+    int32_t lx = test_lx, ly = test_ly, rx = test_rx, ry = test_ry;
+    if (pad && !host_test) {
+        lx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), ly = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+        rx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX), ry = -SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+    }
+    static int raw = -1;  // (debug) LARECOMP_NO_STICK_DEAD=1: the sticks as SDL reads them
+    if (raw < 0) raw = getenv("LARECOMP_NO_STICK_DEAD") != NULL;
+    if (!raw) stick_dead_zone(&lx, &ly), stick_dead_zone(&rx, &ry);
+    pad_lx = lx, pad_ly = ly, pad_rx = rx, pad_ry = ry;
 }
 
 // Every press reaches the game, however short. recompute_pad reads the pad as it is now, so a quick tap whose press
@@ -608,7 +627,8 @@ static _Atomic int32_t script_lx, script_ly, script_rx, script_ry;
 // Tests of the bindings, through them like a real player:
 // LARECOMP_HOST_INPUT="frame:key:<SDL key name>:frames,frame:pad:<button>:frames,..." holds a host key / controller
 //   button (names as in larecomp.ini's bind_* lines: "Z", "Keypad 0", "south", "ltrigger"...);
-//   "frame:lstick:<x>/<y>:frames" holds the controller's left stick there (raw SDL units, y up: a drifting stick).
+//   "frame:lstick:<x>/<y>:frames" holds the controller's left stick there (raw SDL units, y up: a drifting stick),
+//   "frame:rstick:<x>/<y>:frames" the right stick.
 // "frame:type:<text>" types <text> as real key events (down, text, up per character), through the overlay menu / name
 //   entry first like a player's typing; "{Escape}" (any SDL key name) presses that key. No ',' or ':' in <text>.
 // "frame:sdlpad:<button>:frames" / "frame:sdlkey:<key>:frames" hold a controller button / key as real events (down
@@ -744,7 +764,7 @@ static void host_test_frame(uint64_t frame) {
     if (hspec) {
         uint8_t keys[SDL_SCANCODE_COUNT] = {0};
         uint32_t padm = 0;
-        int32_t sx = 0, sy = 0;
+        int32_t sx = 0, sy = 0, srx = 0, sry = 0;
         snprintf(buf, cap, "%s", hspec);
         char *save = NULL;
         for (char *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
@@ -759,12 +779,14 @@ static void host_test_frame(uint64_t frame) {
             if (frame < start || frame >= start + len) continue;
             if (!strcmp(dev, "key")) { SDL_Scancode sc = SDL_GetScancodeFromName(name); if (sc) keys[sc] = 1; }
             else if (!strcmp(dev, "lstick")) sscanf(name, "%d/%d", &sx, &sy);
+            else if (!strcmp(dev, "rstick")) sscanf(name, "%d/%d", &srx, &sry);
             else { int h = bind_pad_from_name(name); if (h >= 0) padm |= 1u << h; }
         }
-        bool kch = memcmp(keys, test_keys, sizeof keys) != 0, pch = padm != test_pad || sx != test_lx || sy != test_ly;
+        bool kch = memcmp(keys, test_keys, sizeof keys) != 0, pch = padm != test_pad || sx != test_lx || sy != test_ly ||
+                                                                 srx != test_rx || sry != test_ry;
         memcpy(test_keys, keys, sizeof keys);
         test_pad = padm;
-        test_lx = sx, test_ly = sy;
+        test_lx = sx, test_ly = sy, test_rx = srx, test_ry = sry;
         if (kch) recompute_keyboard();
         if (pch) recompute_pad();
     }
@@ -887,7 +909,6 @@ extern bool menu_input_captured(void);  // runtime/ui/menu.mm: overlay menu or n
 // Buttons held right now (keyboard, gamepad, test script), independent of whether the game polls (movies).
 uint64_t input_buttons_now(void) { return (menu_input_captured() ? 0 : key_buttons | pad_buttons | touch_buttons()) | script_buttons; }
 
-static int32_t clamp_axis(int32_t v) { return v > 32767 ? 32767 : v < -32767 ? -32767 : v; }
 
 // NpadFullKeyState / NpadHandheldState / NpadJoy*State share this layout (0x28 bytes):
 // {int64 sampling, u64 buttons, AnalogStick L {x,y}, AnalogStick R {x,y}, u32 attributes}

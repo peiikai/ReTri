@@ -30,7 +30,7 @@ IN=rustc-$VER-$TRIPLE/rustc
 DL=build/lld-dl
 mkdir -p "$DL"
 URL="https://static.rust-lang.org/dist/$NAME"
-[ -f "$DL/$NAME" ] || curl -fL --proto '=https' -o "$DL/$NAME.part" "$URL" && { [ -f "$DL/$NAME" ] || mv "$DL/$NAME.part" "$DL/$NAME"; }
+[ -f "$DL/$NAME" ] || curl -fL --retry 5 --retry-all-errors --retry-delay 3 --proto '=https' -o "$DL/$NAME.part" "$URL" && { [ -f "$DL/$NAME" ] || mv "$DL/$NAME.part" "$DL/$NAME"; }
 GOT=$( (shasum -a 256 2>/dev/null || sha256sum) < "$DL/$NAME" | cut -d' ' -f1)
 [ "$GOT" = "$SHA" ] || { echo "$NAME: sha256 $GOT, expected $SHA"; exit 1; }
 OUT=build/lld/$TARGET
