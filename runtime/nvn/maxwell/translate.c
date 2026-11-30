@@ -33,7 +33,7 @@ bool maxwell_glsl_image_stores;  // compute SUST.B as storage image stores (exec
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
-bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps (exec.c: quad operations in fragment shaders)
+bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps, others the lane's own value (exec.c: quad operations in fragment shaders)
 const uint8_t *maxwell_const_data;
 uint32_t maxwell_const_size;
 bool maxwell_gmem_mirror;
@@ -2027,15 +2027,15 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             sprintf(t, "%s(%s)", qs[bits(w, 20, 5)], R(a));
             c->quad_ops_used = true;
             set_reg(c, d, t);
-        } else if (c->glsl && c->stage == STAGE_FRAGMENT &&
-                   !(mode == 3 && bits(w, 28, 1) && bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3)) {
+        } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT) {
             // Any other shuffle in a fragment shader (beyond the quad): the lane's own value. EoW's PBR materials OR
             // their light-cluster masks across the warp (a butterfly 1..16, or index shuffles over the ballot when lanes
             // are off) to run one light loop for the whole warp. Vulkan leaves helper invocations out of these
             // subgroup operations, so the lanes beside a triangle's edge read garbage bits: stale lights, white dots
             // along the edges of models and floors after the light burst when Zelda breaks out of the crystal (#147,
             // RADV on an RX 9070 XT; a 64-wide wave also mixes two warps). Which pixels share a warp is up to the GPU,
-            // so the game can't depend on the others' masks: the pixel's own mask lights it the same.
+            // so the game can't depend on the others' masks: the pixel's own mask lights it the same. (Every EoW pixel
+            // program with shuffles that was checked, 725, uses them only for this mask.)
             set_reg(c, d, R(a));
         } else if (c->glsl && c->stage == STAGE_COMPUTE) {
             // (as the Metal compute branch below: C's clamp and segment mask; a source lane out of range reads the
