@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
 - Setup and the start screen now refuse game files whose exefs and romfs are from two versions, and say which
   (#138). 1.0.0's exefs with 1.1.0's romfs played until the guards took Zelda to the prison, then crashed.
+- Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
+  caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
 
 ## [0.1.2] - 2026-11-27
 
