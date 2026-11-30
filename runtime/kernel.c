@@ -965,6 +965,16 @@ void kernel_dump_threads(const char *prefix) {
                 LOG("\n");
             }
         }
+        if (!waiting) {  // a thread in no kernel wait spins in the game's code (issue #143: two threads yielding in a
+            // reader / writer lock's acquire loop): its registers hold the lock word's address and the value it read
+            for (int i = 0; i < 31; i += 8) {
+                char line[256];
+                size_t n = 0;
+                for (int j = i; j < i + 8 && j < 31; j++)
+                    n += (size_t)snprintf(line + n, sizeof line - n, " x%d=%llx", j, (unsigned long long)t->cpu.x[j]);
+                LOG("%s   regs%s\n", prefix, line);
+            }
+        }
         for (int i = 0; t->in_sync_wait && i < t->sync_count && i < 8; i++) {
             uint32_t h = ((const uint32_t *)(uintptr_t)t->sync_handles)[i];
             KObject *o = h > 0x100 && h - 0x100 < MAX_HANDLES ? handles[h - 0x100] : NULL;
