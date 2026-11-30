@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (#138). 1.0.0's exefs with 1.1.0's romfs played until the guards took Zelda to the prison, then crashed.
 - Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
   caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
+- Vulkan: no more white dots along the edges of models and floors after the light burst when Zelda breaks out of
+  the crystal (#147, seen on an RX 9070 XT with Linux).
 - Linux with AMD graphics: a rare race could leave a game thread stuck on a memory page until the game checked that
   page again, a stutter or, if it never did, a freeze.
 
