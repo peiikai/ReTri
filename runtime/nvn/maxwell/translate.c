@@ -2021,15 +2021,22 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             set_reg(c, d, R(a));  // (no subgroups in fragment shaders here) any other shuffle: the lane's own value
         } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT && mode == 3 && bits(w, 28, 1) &&
                    bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3) {
-            // A quad xor in a fragment shader (the game's own derivatives: the neighbour pixel's value) as a quad swap,
-            // like Metal's quad_shuffle_xor: Vulkan has the helper invocations beside a triangle's edge pixels take
-            // part in quad operations, but not in subgroupShuffleXor. RADV on an RX 9070 XT (RDNA4, Mesa 26.3.1) read
-            // garbage from them: white dots along triangle edges on models and floors after the light burst when Zelda
-            // breaks out of the crystal, until a reload (#147; not on Vega with the same Mesa).
+            // A quad xor in a fragment shader as a quad swap, like Metal's quad_shuffle_xor: Vulkan has the helper
+            // invocations beside a triangle's edge pixels take part in quad operations, but not in subgroupShuffleXor.
             static const char *const qs[] = {"", "subgroupQuadSwapHorizontal", "subgroupQuadSwapVertical", "subgroupQuadSwapDiagonal"};
             sprintf(t, "%s(%s)", qs[bits(w, 20, 5)], R(a));
             c->quad_ops_used = true;
             set_reg(c, d, t);
+        } else if (c->glsl && c->stage == STAGE_FRAGMENT &&
+                   !(mode == 3 && bits(w, 28, 1) && bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3)) {
+            // Any other shuffle in a fragment shader (beyond the quad): the lane's own value. EoW's PBR materials OR
+            // their light-cluster masks across the warp (a butterfly 1..16, or index shuffles over the ballot when lanes
+            // are off) to run one light loop for the whole warp. Vulkan leaves helper invocations out of these
+            // subgroup operations, so the lanes beside a triangle's edge read garbage bits: stale lights, white dots
+            // along the edges of models and floors after the light burst when Zelda breaks out of the crystal (#147,
+            // RADV on an RX 9070 XT; a 64-wide wave also mixes two warps). Which pixels share a warp is up to the GPU,
+            // so the game can't depend on the others' masks: the pixel's own mask lights it the same.
+            set_reg(c, d, R(a));
         } else if (c->glsl && c->stage == STAGE_COMPUTE) {
             // (as the Metal compute branch below: C's clamp and segment mask; a source lane out of range reads the
             // lane's own value and clears Pd - EoW's reductions test Pd before adding.) Lanes are counted within a
