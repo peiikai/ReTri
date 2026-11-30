@@ -43,6 +43,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - After the right stick moved the camera, every conversation's camera cut straight to the talking view instead of
   moving there (#134). A controller's stick never rests at exactly the centre, and the game took that as the
   player still moving the camera. The sticks now have a small dead zone, as on the Switch.
+- Windows: a minimised game no longer rebuilds its window image every frame and fills the log with "acquire
+  failed" lines.
+- Vulkan: empty texture slots no longer risk being drawn with a texture that was already freed, which could lose
+  the graphics device.
 
 ## [0.1.2] - 2026-11-27
 
