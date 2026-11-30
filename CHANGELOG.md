@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
 - Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
   caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
+- Windows: a minimised game no longer rebuilds its window image every frame and fills the log with "acquire
+  failed" lines.
+- Vulkan: empty texture slots no longer risk being drawn with a texture that was already freed, which could lose
+  the graphics device.
 
 ## [0.1.2] - 2026-11-27
 
