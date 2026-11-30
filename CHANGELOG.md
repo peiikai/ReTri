@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   example on a Steam Deck). A write the game was allowed to make was taken for a real crash.
 - Linux: AMD graphics (RADV, Mesa 26.3) no longer crash after the Ganondorf fight or when leaving some houses and
   caves (#137). The driver needs a feature turned on to draw shaders that write depth with the settings ReTri uses.
+- Linux with AMD graphics: a rare race could leave a game thread stuck on a memory page until the game checked that
+  page again, a stutter or, if it never did, a freeze.
 
 ## [0.1.2] - 2026-11-27
 
