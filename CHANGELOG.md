@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the crystal (#147, seen on an RX 9070 XT with Linux).
 - Linux with AMD graphics: a rare race could leave a game thread stuck on a memory page until the game checked that
   page again, a stutter or, if it never did, a freeze.
+- After the right stick moved the camera, every conversation's camera cut straight to the talking view instead of
+  moving there (#134). A controller's stick never rests at exactly the centre, and the game took that as the
+  player still moving the camera. The sticks now have a small dead zone, as on the Switch.
 
 ## [0.1.2] - 2026-11-27
 
