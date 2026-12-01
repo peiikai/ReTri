@@ -133,7 +133,7 @@ static void page_open(int page);
 // - as Quit's Return to Launcher)
 static bool bar_shown(int e) {
     if (e == BAR_RANDO && !RANDO_ON) return false;  // (waiting for the EoW randomizer: runtime/rando.h)
-    return !game_other() || !(e == BAR_COSMETICS || e == BAR_RESET);
+    return !game_other() || e != BAR_RESET;  // (EoW's Cosmetics: its own rows, tab_cosmetics_other)
 }
 extern "C" bool cheats_other_ready(void);  // runtime/hle/cheats_other.c
 extern "C" bool save_editor_ready(void);   // save_editor.mm (a save in play it can edit)
@@ -947,7 +947,39 @@ extern "C" bool menu_page_head(const char *title, float scale) {
 #endif
 }
 
+// Echoes of Wisdom's Cosmetics (runtime/nvn/recolour_eow.c): LA's rows that have an EoW counterpart, the same
+// larecomp.ini keys (the Outfit row is `tunic`). No Season, Weather, Enemy colors or Screen filter.
+static void tab_cosmetics_other(void) {
+    float cs = ImGui::GetFontSize() / 34;
+    opt_begin("##cosmetics", cs);
+    bool head = menu_page_head("Cosmetics", cs);
+    opt_section("General");
+    static const int slots[] = {COL_SLOT_TUNIC, COL_SLOT_HEARTS, COL_SLOT_HAIR, COL_SLOT_LEAVES, COL_SLOT_GRASS,
+                                COL_SLOT_SAND, COL_SLOT_WATER, COL_SLOT_FENCES, COL_SLOT_WALLS, COL_SLOT_HOUSES};
+    CosColour *rows[] = {&g_settings.tunic, &g_settings.hearts, &g_settings.hair, &g_settings.leaves, &g_settings.grass,
+                         &g_settings.sand, &g_settings.water, &g_settings.fences, &g_settings.walls, &g_settings.houses};
+    if (opt_button("Randomize all", "Picks a random color for everything below."))
+        for (int i = 0; i < (int)(sizeof slots / sizeof *slots); i++) rows[i]->pick = col_random_pick(slots[i], (unsigned)rand());
+    if (opt_button("Default all", "Puts everything on this page back to the game's normal look."))
+        for (CosColour *c : rows) c->pick = COL_DEFAULT;
+    opt_section("Colors");  // (LAS's sections and order, without the rows EoW doesn't have)
+    opt_colour("Outfit color", &g_settings.tunic, COL_SLOT_TUNIC, "Zelda's cloak and dress.");
+    opt_colour("Heart color", &g_settings.hearts, COL_SLOT_HEARTS, "The color of the hearts on the HUD.");
+    opt_colour("Hair color", &g_settings.hair, COL_SLOT_HAIR, "Zelda's hair color.");
+    opt_section("Overworld");
+    opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves.");
+    opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.");
+    opt_colour("Sand color", &g_settings.sand, COL_SLOT_SAND, "The beaches, the desert and other sandy ground.");
+    opt_colour("Water color", &g_settings.water, COL_SLOT_WATER, "The sea, rivers and ponds.");
+    opt_colour("Fence color", &g_settings.fences, COL_SLOT_FENCES, "The wooden fences.");
+    opt_colour("Wall color", &g_settings.walls, COL_SLOT_WALLS, "The overworld's cliff walls.");
+    opt_colour("House color", &g_settings.houses, COL_SLOT_HOUSES, "The village houses.");
+    if (head) opt_list_end();
+    opt_end();
+}
+
 static void tab_cosmetics(void) {
+    if (game_other()) { tab_cosmetics_other(); return; }
     float cs = ImGui::GetFontSize() / 34;
     opt_begin("##cosmetics", cs);
     bool head = menu_page_head("Cosmetics", cs);
