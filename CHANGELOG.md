@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Trees and grass no longer pop in and out around Hyrule Castle, and cut grass no longer flashes back (#152, seen
+  on a GTX 960). Some game data that the graphics card writes was dropped when ReTri's list of these buffers was full,
+  and the game went back to an old copy of it.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
 - The in-game menu's Warp opens again with a save loaded (it showed "Load a save first.").
