@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   refills. They work on every supported game version.
 - Save Editor in the in-game menu, in the same place as in LAS Recomp: max hearts, health, rupees and the energy
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
+- Walk speed setting (Gameplay tab, as in LAS Recomp): Zelda walks and runs up to 2.5x faster. It applies in the
+  overworld; turn on Indoors to use it in houses, caves and dungeons too.
 - Cosmetics in the in-game menu, from LAS Recomp: colors for Zelda's outfit, hair and hearts, and the
   overworld's leaves, grass, sand, water, fences, walls and houses. Colors change live, shading kept.
 - "Text speed" setting (General tab): Normal (the game's own, default), Fast or Instant message text. Each message
@@ -25,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, map and item buttons can sit at the
   screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default). Phones and tablets now
   follow it too, with At edges as their default. From LAS Recomp.
+- Mirror mode (Gameplay tab, from LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
+  The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
 - Difficulty settings (Gameplay tab), as in LAS Recomp: Damage taken (half up to 8x) and One-hit KO. Healing is
   unchanged.
 

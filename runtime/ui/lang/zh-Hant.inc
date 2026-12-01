@@ -280,6 +280,7 @@
 {"Gameplay", "遊戲性"},
 {"Walk speed", "步行速度"},
 {"How fast Link walks. Doesn't change the Pegasus Boots or swimming.", "林克走路的速度。不影響天馬之鞋和游泳。"},
+{"How fast Zelda walks.", "薩爾達走路的速度。"},
 {"1.25x or faster", "1.25x 或更快"},
 {"Indoors", "室內"},
 {"Use the walk speed in houses, caves and dungeons too.", "在房屋、洞窟和迷宮內也套用步行速度。"},

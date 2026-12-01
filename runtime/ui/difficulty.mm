@@ -147,9 +147,9 @@ extern "C" void general_draw(float scale) {
 // Plain levers, each at the game's own value by default (Default, off), as option rows (option_rows.h).
 extern "C" void difficulty_draw(float scale) {
     opt_begin("##gameplay", scale);
-    bool la = !game_other();  // (another game: only the Difficulty rows, runtime/hle/cheats_other.c)
-    if (la) opt_section("Gameplay");
-    if (la) {
+    bool la = !game_other();  // (another game: Hookshot and Guardian Acorn rows are LA's own features)
+    opt_section("Gameplay");
+    {
         // (the multiplier itself, user 2026-11-12: it was Brisk / Running / Sprinting / Zoomies)
         static const char *const names[] = {LN("Normal"), "1.25x", "1.5x", "1.75x", "2x", "2.25x", "2.5x"};
         static const float mult[] = {1, 1.25f, 1.5f, 1.75f, 2, 2.25f, 2.5f};
@@ -157,7 +157,9 @@ extern "C" void difficulty_draw(float scale) {
         int wi = 0;  // (the closest step to the setting)
         for (int i = 0; i < N; i++)
             if (fabsf(mult[i] - g_settings.walk_speed) < fabsf(mult[wi] - g_settings.walk_speed)) wi = i;
-        if (opt_choice("Walk speed", &wi, names, N, 0, "How fast Link walks. Doesn't change the Pegasus Boots or swimming.")) {
+        if (opt_choice("Walk speed", &wi, names, N, 0,
+                       !game_other() ? "How fast Link walks. Doesn't change the Pegasus Boots or swimming."
+                                     : "How fast Zelda walks.")) {  // (Echoes of Wisdom: qol.c rt_walk_speed_other)
             g_settings.walk_speed = mult[wi];
             settings_save();
         }
@@ -168,7 +170,7 @@ extern "C" void difficulty_draw(float scale) {
             settings_save();
         opt_child_end();
     }
-    if (la && opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
+    if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
                    "Mirrors the game world."))
         settings_save();
     if (la && opt_toggle("Hookshot anything", &g_settings.cheat_hookshot, false,

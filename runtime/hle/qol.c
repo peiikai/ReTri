@@ -65,6 +65,28 @@ float rt_walk_speed(uint64_t player, float m, int site) {
     return m * k;
 }
 
+// Echoes of Wisdom's walk speed (same setting): runtime/gen/patches.cpp WALK_SPEED_SITE hands over the top speed of
+// Zelda's walk / run (1.0.2: main+0x21ae360, `ldr s8, [x9]`): her move code (one call a frame, hers alone) picks an
+// (acceleration, speed) pair from a table by how far the stick is pushed - 1.6875 / 4.4 / 4.8 units a second, 3.0 /
+// 5.2 in its other mode - and steers her velocity toward speed x stick. The acceleration stays the game's. Indoors (the
+// option off): every level but the overworld, "Field", as LA's.
+float rt_walk_speed_other(uint64_t actor, float m) {
+    static float env = -1;  // LARECOMP_WALK_SPEED=<mult>: test override; LARECOMP_LOG_WALK: log some calls
+    static int logn = -1;
+    if (env < 0) {
+        const char *e = getenv("LARECOMP_WALK_SPEED");
+        env = e ? (float)atof(e) : 0;
+        logn = ENV("LARECOMP_LOG_WALK") ? 0 : -1;
+    }
+    float k = env > 0 ? env : g_settings.walk_speed;
+    if (!(k > 0.5f && k <= 4)) k = 1;
+    extern const char *warp_other_current_level(void);  // (hle/warp_other.c)
+    const char *lv = warp_other_current_level();
+    if (k != 1 && !g_settings.walk_speed_dungeons && strcmp(lv, "Field")) k = 1;
+    if (logn >= 0 && logn++ % 120 == 0) LOG("[qol] walk %.4g x %.2f (%s, actor %llx)\n", m, k, lv, (unsigned long long)actor);
+    return m * k;
+}
+
 // No Guardian Acorns / Pieces of Power (Gameplay tab, setting no_buff_drops). Enemy kills count up two bytes of
 // PlayerStatus (+0xa4, +0xa5, saturating at 255; shared death code main+0x7c6950). The drop roll main+0x89b960 takes the
 // dropper's ItemDrop row; a row with mAllowBuffReplace (+0x38: NormalLow / NormalMid / RupeeMid...) first checks the
