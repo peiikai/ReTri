@@ -20,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
 - Cosmetics in the in-game menu, from LAS Recomp: colors for Zelda's outfit, hair and hearts, and the
   overworld's leaves, grass, sand, water, fences, walls and houses. Colors change live, shading kept.
+- "Text speed" setting (General tab): Normal (the game's own, default), Fast or Instant message text. Each message
+  still waits for your button press. From LAS Recomp.
 - "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, map and item buttons can sit at the
   screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default). Phones and tablets now
   follow it too, with At edges as their default. From LAS Recomp.

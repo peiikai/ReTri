@@ -71,7 +71,7 @@ extern "C" void general_draw(float scale) {
             settings_save();
     }
     bool la = !game_other();  // (another game on the engine: LA's own features stay out)
-    if (la && opt_choice("Text speed", &g_settings.text_speed, g_text_speeds, N_TEXT_SPEEDS, TEXT_SPEED_NORMAL,
+    if (opt_choice("Text speed", &g_settings.text_speed, g_text_speeds, N_TEXT_SPEEDS, TEXT_SPEED_NORMAL,
                    "How fast message text appears. Each message still waits for your button press."))
         settings_save();
     {   // (from Video, user 2026-11-12, after Text speed: a live preview, as an Off / On choice)

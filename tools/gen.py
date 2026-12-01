@@ -688,6 +688,26 @@ def main():
             for a in eow_spot:
                 if a:
                     PATCHES[a] = _eow_spot
+            # (Text speed, runtime/hle/text_speed.c, as LA's TEXT_RATE_SITE / TEXT_SNAP_SITE) a message pane's update
+            # (1.0.2: main+0x2695064, every message layout's) works out the frame its text may reach and, while the
+            # text animation is short of it, plays on by its step (pane+0x100 x pane+0xfc, frames per character);
+            # otherwise it puts the frame there. Fast reads a larger step; Instant takes the "there" branch at once.
+            def _eow_text_snap(gen, a):
+                w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+                assert (w & 0xFF00001F) == 0x5400000A, hex(w)  # b.ge
+                imm = (w >> 5) & 0x7FFFF
+                t = a + ((imm - (1 << 19) if imm & (1 << 18) else imm) << 2)
+                return ('{ extern int rt_text_snap(void); '
+                        f'if (rt_text_snap() || COND_GE(c)) goto L_{t:x}; }}'
+                        f'  /* {a:#x}: b.ge (message text at its frame: Instant goes there at once) */')
+            PATCHES[T['TEXT_SNAP_SITE']] = _eow_text_snap
+            def _eow_text_step(gen, a):
+                w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+                assert w == 0x2d5f8662, hex(w)  # ldp s2, s1, [x19, #0xfc]
+                return ('{ extern uint32_t rt_text_rate(uint32_t); c->v[2] = LD32(c->x[19] + 0xfc); '
+                        'c->v[1] = rt_text_rate(LD32(c->x[19] + 0x100)); }'
+                        f'  /* {a:#x}: ldp s2, s1, [x19, #0xfc] (a message pane\'s text step: Fast reads it larger) */')
+            PATCHES[T['TEXT_STEP_SITE']] = _eow_text_step
         if args.name == 'main' and os.environ.get('GEN_TRACE_STORE_OFF'):  # (debug) every `str xT, [xN, #off]` and
             # `stp` whose either slot is at one of these offsets (comma-separated): the runtime hears of it
             # (rt_trace_store: site, base, value) - finding where an object is registered
