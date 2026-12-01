@@ -520,22 +520,100 @@ void warp_other_game_tick(Cpu *c) {
     }
 }
 
-// ---- the places: built from the game's own level files at first use (no names kept here). A level's spawn points
-// are the strings in its .elo named "<level>_<digits>" (Church_001, BS_Dungeon001_002); the overworld's ("Field")
-// are "Field_<region>_<digits>" - one per region.
+// ---- the places: built from the game's own level files at first use (no names kept here). A level file
+// (region_common/level/<level>.elo, the same layout in every game version): "elo " 01 00 01 01, the actor count at
+// +0x0c, the actors from +0x120 (the offset at +0x10), 0x7c bytes each - position (x, y, z) at +0x00, eight string
+// references (u16 indices into the string table) at +0x44, the room in the top byte of +0x58, the actor's kind (a
+// hash) at +0x5c. The strings start at the offset at +0x108, NUL-ended one after another (index 0 first).
+// An arrival point is an actor of kind 0x43e9426f; its name - the locator a level jump takes - is its first non-empty
+// reference (the next ones are how the player arrives: "AreaStartCommon:WalkIn").
 #include <ctype.h>
 #include <dirent.h>
 
-typedef struct { char level[64], locator[64]; } WarpPlace;
+#define ELO_ACTOR 0x7c
+#define ELO_KIND_ARRIVAL 0x43e9426fu
+
+typedef struct { char level[64], locator[64]; float x, y, z; int room, has_pos; } WarpPlace;
 static WarpPlace *g_places;
 static int g_nplaces;
 
-static int name_char(int ch) { return isalnum(ch) || ch == '_'; }
+typedef struct {
+    unsigned char *b;
+    long n;
+    int count;           // actors
+    uint32_t a0;         // where they start
+    const char **str;    // the string table
+    int nstr;
+} Elo;
+
+static void elo_close(Elo *e) { free(e->b), free(e->str); memset(e, 0, sizeof *e); }
+static bool elo_open(const char *level, Elo *e) {
+    memset(e, 0, sizeof *e);
+    extern const char *g_romfs_dir;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/region_common/level/%s.elo", g_romfs_dir ? g_romfs_dir : "", level);
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *b = n > 0x110 ? malloc((size_t)n + 1) : NULL;
+    if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return false; }
+    fclose(f);
+    b[n] = 0;
+    uint32_t cnt, a0, s0;
+    memcpy(&cnt, b + 0x0c, 4), memcpy(&a0, b + 0x10, 4), memcpy(&s0, b + 0x108, 4);
+    if (memcmp(b, "elo \x01\x00\x01\x01", 8) || a0 < 0x110 || (uint64_t)a0 + (uint64_t)cnt * ELO_ACTOR > (uint64_t)n ||
+        s0 < a0 || s0 > (uint64_t)n) {
+        LOG("[warp] %s.elo: not a level file we know\n", level);
+        free(b);
+        return false;
+    }
+    e->b = b, e->n = n, e->count = (int)cnt, e->a0 = a0;
+    for (long i = s0; i < n; i++) {  // (the strings, as they follow one another)
+        e->str = realloc(e->str, sizeof *e->str * (size_t)(e->nstr + 1));
+        e->str[e->nstr++] = (const char *)b + i;
+        while (i < n && b[i]) i++;
+    }
+    return true;
+}
+static const unsigned char *elo_actor(const Elo *e, int i) { return e->b + e->a0 + (size_t)i * ELO_ACTOR; }
+static const char *elo_ref(const Elo *e, const unsigned char *a, int k) {
+    uint16_t h;
+    memcpy(&h, a + 0x44 + 2 * k, 2);
+    return h < e->nstr ? e->str[h] : "";
+}
+static uint32_t elo_u32(const unsigned char *a, int off) { uint32_t v; memcpy(&v, a + off, 4); return v; }
+static void elo_pos(const unsigned char *a, float *x, float *y, float *z) { memcpy(x, a, 4), memcpy(y, a + 4, 4), memcpy(z, a + 8, 4); }
+
 static int digits_after(const char *s, size_t n) {  // s[n..] = "_" digits, then the end or "_" more
     if (s[n] != '_' || !isdigit((unsigned char)s[n + 1])) return 0;
     size_t i = n + 1;
     while (isdigit((unsigned char)s[i])) i++;
     return s[i] == 0;
+}
+// An arrival point to list: not one only an event uses (cutscene cameras, story scenes, minigame rounds, an effect or
+// a room edge named like one)
+static bool arrival_listed(const char *s) {
+    if (!s[0] || !strchr(s, '_') || strchr(s, ':') || strchr(s, '=') || islower((unsigned char)s[0])) return false;
+    static const char *const skip_in[] = {"Effect", "RoomEdge", "_cam", "BGM_", "TagTailor", "_look", "Kingreport", "Minister", "Calamity"};
+    for (size_t i = 0; i < sizeof skip_in / sizeof *skip_in; i++)
+        if (strstr(s, skip_in[i])) return false;
+    static const char *const skip_start[] = {"EV", "Ev", "Boss", "Minigame", "rd0", "Mc0"};
+    for (size_t i = 0; i < sizeof skip_start / sizeof *skip_start; i++)
+        if (!strncmp(s, skip_start[i], strlen(skip_start[i]))) return false;
+    return true;
+}
+static void add_place(const char *level, const char *locator, const float *p, int room) {
+    for (int k = 0; k < g_nplaces; k++)
+        if (!strcmp(g_places[k].level, level) && !strcmp(g_places[k].locator, locator)) return;
+    g_places = realloc(g_places, sizeof *g_places * (size_t)(g_nplaces + 1));
+    WarpPlace *w = &g_places[g_nplaces++];
+    memset(w, 0, sizeof *w);
+    snprintf(w->level, 64, "%s", level);
+    snprintf(w->locator, 64, "%s", locator);
+    if (p) w->x = p[0], w->y = p[1], w->z = p[2], w->has_pos = 1;
+    w->room = room;
 }
 static int cmp_place(const void *a, const void *b) {
     const WarpPlace *x = a, *y = b;
@@ -543,47 +621,40 @@ static int cmp_place(const void *a, const void *b) {
     return c ? c : strcmp(x->locator, y->locator);
 }
 
-static void scan_level(const char *dir, const char *level) {
-    char path[1024];
-    snprintf(path, sizeof path, "%s/%s.elo", dir, level);
-    FILE *f = fopen(path, "rb");
-    if (!f) return;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *b = malloc((size_t)n + 1);
-    if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return; }
-    fclose(f);
-    b[n] = 0;
-    size_t ll = strlen(level);
-    bool field = !strcmp(level, "Field");
-    for (long i = 0; i < n; i++) {
-        if (!name_char((unsigned char)b[i]) || (i && b[i - 1])) continue;  // (strings start after a NUL)
-        long j = i;
-        while (j < n && name_char((unsigned char)b[j])) j++;
-        if (j >= n || b[j] || j - i < 4 || j - i >= 64) { i = j; continue; }
-        const char *s = b + i;
-        bool ok = false;
-        const char *in = level;
-        if (!strncmp(s, level, ll) && digits_after(s, ll)) ok = !field;
-        else if (!field && !strncmp(s, "Field_", 6)) {  // (another level's exit to the overworld names a real spawn point
-            const char *u = strrchr(s, '_');           // there: Field_HyrulePlains_009 - the overworld's own strings hold
-            ok = u > s + 6 && isdigit((unsigned char)u[1]) && strchr(s + 6, '_') == u;  // other things of that shape)
-            in = "Field";
-        }
-        if (ok) {
-            bool dup = false;
-            for (int k = 0; k < g_nplaces && !dup; k++) dup = !strcmp(g_places[k].level, in) && !strcmp(g_places[k].locator, s);
-            if (!dup) {
-                g_places = realloc(g_places, sizeof *g_places * (size_t)(g_nplaces + 1));
-                snprintf(g_places[g_nplaces].level, 64, "%s", in);
-                snprintf(g_places[g_nplaces].locator, 64, "%s", s);
-                g_nplaces++;
+static void scan_level(const char *level) {
+    // (event-only levels: the opening, cutscenes)
+    if (!strncmp(level, "EV_", 3) || !strncmp(level, "Ev_", 3) || !strncmp(level, "OP_", 3)) return;
+    Elo e;
+    if (!elo_open(level, &e)) return;
+    int before = g_nplaces;
+    for (int i = 0; i < e.count; i++) {
+        const unsigned char *a = elo_actor(&e, i);
+        if (elo_u32(a, 0x5c) != ELO_KIND_ARRIVAL) continue;
+        const char *nm = elo_ref(&e, a, 0);
+        if (!nm[0]) nm = elo_ref(&e, a, 1);
+        if (!arrival_listed(nm)) continue;
+        float p[3];
+        elo_pos(a, &p[0], &p[1], &p[2]);
+        add_place(level, nm, p, (int)(elo_u32(a, 0x58) >> 24));
+    }
+    if (g_nplaces == before) {  // (no arrival point of that kind: its "<level>_<digits>" names, where an actor uses one)
+        size_t ll = strlen(level);
+        for (int k = 0; k < e.nstr; k++) {
+            const char *s = e.str[k];
+            if (strncmp(s, level, ll) || !digits_after(s, ll)) continue;
+            for (int i = 0; i < e.count; i++) {
+                const unsigned char *a = elo_actor(&e, i);
+                bool uses = false;
+                for (int r = 0; r < 8 && !uses; r++) uses = !strcmp(elo_ref(&e, a, r), s);
+                if (!uses) continue;
+                float p[3];
+                elo_pos(a, &p[0], &p[1], &p[2]);
+                add_place(level, s, p, (int)(elo_u32(a, 0x58) >> 24));
+                break;
             }
         }
-        i = j;
     }
-    free(b);
+    elo_close(&e);
 }
 
 int warp_other_places(const void **outv) {
@@ -598,22 +669,59 @@ int warp_other_places(const void **outv) {
         struct dirent *e;
         while (d && (e = readdir(d))) {
             size_t l = strlen(e->d_name);
-            if (l < 5 || strcmp(e->d_name + l - 4, ".elo")) continue;
+            if (l < 5 || l >= 64 + 4 || strcmp(e->d_name + l - 4, ".elo")) continue;
             char level[64];
             snprintf(level, sizeof level, "%.*s", (int)(l - 4), e->d_name);
-            scan_level(dir, level);
+            scan_level(level);
         }
         if (d) closedir(d);
         if (g_nplaces) qsort(g_places, (size_t)g_nplaces, sizeof *g_places, cmp_place);
         LOG("[warp] %d places from %s\n", g_nplaces, dir);
         if (getenv("LARECOMP_LOG_PLACES"))
-            for (int i = 0; i < g_nplaces; i++) LOG("[place] %d %s %s\n", i, g_places[i].level, g_places[i].locator);
+            for (int i = 0; i < g_nplaces; i++)
+                LOG("[place] %d %s %s room %d at %.1f %.1f %.1f\n", i, g_places[i].level, g_places[i].locator, g_places[i].room,
+                    g_places[i].x, g_places[i].y, g_places[i].z);
     }
     if (out) *out = g_places;
     return g_nplaces;
 }
 const char *warp_other_place_level(int i) { return i >= 0 && i < g_nplaces ? g_places[i].level : ""; }
 const char *warp_other_place_locator(int i) { return i >= 0 && i < g_nplaces ? g_places[i].locator : ""; }
+// Where the place is in its level (false: not known), and its room
+bool warp_other_place_pos(int i, float *x, float *y, float *z, int *room) {
+    if (i < 0 || i >= g_nplaces) return false;
+    *x = g_places[i].x, *y = g_places[i].y, *z = g_places[i].z, *room = g_places[i].room;
+    return g_places[i].has_pos != 0;
+}
+// Every actor's position in a level (for the Warp tab's map: the shape of the level), read once and kept
+typedef struct { float x, y, z; int room; } WarpOtherPt;
+int warp_other_level_points(const char *level, const WarpOtherPt **out) {
+    typedef struct { char level[64]; WarpOtherPt *p; int n; } Cached;
+    static Cached *cache;
+    static int ncache;
+    for (int i = 0; i < ncache; i++)
+        if (!strcmp(cache[i].level, level)) return *out = cache[i].p, cache[i].n;
+    Cached c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.level, sizeof c.level, "%s", level);
+    Elo e;
+    if (elo_open(level, &e)) {
+        c.p = malloc(sizeof *c.p * (size_t)(e.count ? e.count : 1));
+        for (int i = 0; i < e.count; i++) {
+            const unsigned char *a = elo_actor(&e, i);
+            WarpOtherPt *q = &c.p[c.n];
+            elo_pos(a, &q->x, &q->y, &q->z);
+            if (!isfinite(q->x) || !isfinite(q->y) || !isfinite(q->z) || fabsf(q->x) > 1e5f || fabsf(q->z) > 1e5f) continue;
+            q->room = (int)(elo_u32(a, 0x58) >> 24);
+            c.n++;
+        }
+        elo_close(&e);
+    }
+    cache = realloc(cache, sizeof *cache * (size_t)(ncache + 1));
+    cache[ncache++] = c;
+    *out = c.p;
+    return c.n;
+}
 
 // ---- level loads (fs.c: the first read of each romfs file)
 // in play: a level registered its jump request (none on the title and the file select; --load-save, load_save.c)

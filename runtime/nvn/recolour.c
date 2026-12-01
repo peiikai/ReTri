@@ -23,6 +23,8 @@ extern const RecolourOption g_recolour_seasons;  // leaves / grass colours (reco
 extern const RecolourOption g_recolour_water;  // water colour (recolour_water.c)
 extern const RecolourOption g_recolour_buildings;  // fence / wall / house colours (recolour_buildings.c)
 extern const RecolourOption g_recolour_enemies;  // random enemy colours (recolour_enemies.c)
+extern RecolourOption g_recolour_eow;  // Echoes of Wisdom's rows, all of them (recolour_eow.c)
+void recolour_eow_sources(void);
 // LARECOMP_RECOLOUR_NAMES=1 (test): every albedo map of the overworld's files and map models is recognised too (class
 // RECOLOUR_NAMED, never tinted), so LARECOMP_LOG_RECOLOUR_AT can name what each draw samples
 enum { RECOLOUR_NAMED = 15 };
@@ -38,15 +40,16 @@ static void named_sources(void) {  // Field.bntx, every actor's file and every m
     static RecolourSource src[MAXN];
     static char paths[MAXN][96];
     int n = 0;
-    src[n++] = (RecolourSource){"region_common/map/Field.bntx", named};
-    static const char *const dirs[] = {"actor", "map"};
-    for (int k = 0; k < 2; k++) {
+    if (!game_other()) src[n++] = (RecolourSource){"region_common/map/Field.bntx", named};
+    // (EoW: its overworld's materials are one .bntx each in sharedtexture)
+    static const char *const dirs[] = {"actor", "map", "sharedtexture"};
+    for (int k = 0; k < (game_other() ? 3 : 2); k++) {
         char dir[1200];
         snprintf(dir, sizeof dir, "%s/region_common/%s", g_romfs_dir ? g_romfs_dir : "extracted/romfs", dirs[k]);
         DIR *d = opendir(dir);
         for (struct dirent *e; d && (e = readdir(d)) && n < MAXN;) {
             size_t l = strlen(e->d_name);
-            if (l < 7 || l > 70 || strcmp(e->d_name + l - 6, ".bfres")) continue;
+            if (l < 7 || l > 70 || (strcmp(e->d_name + l - 6, ".bfres") && strcmp(e->d_name + l - 5, ".bntx"))) continue;
             snprintf(paths[n], sizeof paths[n], "region_common/%s/%s", dirs[k], e->d_name);
             src[n] = (RecolourSource){paths[n], named};
             n++;
@@ -66,6 +69,9 @@ static const RecolourOption *g_options[] = {
     NULL,
     NULL,
 };
+// Another game on the engine: its own rows only (LA's files aren't there, and its textures may share LA's hashes)
+static const RecolourOption *g_options_eow[] = {&g_recolour_eow, NULL, NULL};
+static const RecolourOption **g_opts = g_options;
 
 typedef struct {
     uint16_t w, h, levels, cls;
@@ -180,11 +186,12 @@ static int scan_file(const RecolourOption *o, int src) {
 }
 
 static void load(void) {
-    if (getenv("LARECOMP_RECOLOUR_NAMES")) named_sources(), g_options[5] = &g_recolour_named;
+    if (game_other()) recolour_eow_sources(), g_opts = g_options_eow;
+    if (getenv("LARECOMP_RECOLOUR_NAMES")) named_sources(), g_opts[game_other() ? 1 : 5] = &g_recolour_named;
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    for (int k = 0; g_options[k]; k++) {
-        const RecolourOption *o = g_options[k];
+    for (int k = 0; g_opts[k]; k++) {
+        const RecolourOption *o = g_opts[k];
         int n = 0;
         for (int s = 0; s < o->nsources; s++) n += scan_file(o, s);
         LOG("[recolour] %s: %d textures from %d files\n", o->name, n, o->nsources);
@@ -194,7 +201,6 @@ static void load(void) {
 }
 
 int recolour_identify(const NvnTexture *t, uint64_t total) {
-    if (game_other()) return -1;  // (LA's textures only: another game on the engine may share hashes)
     pthread_once(&g_once, load);
     uint32_t hsize[4] = {0};
     uint64_t hval[4] = {0};
@@ -232,8 +238,8 @@ int recolour_class_of(int id) {
 
 static bool active(int cls) {
     float t[8] = {0};
-    for (int k = 0; g_options[k]; k++)
-        if (cls >= g_options[k]->cls_lo && cls <= g_options[k]->cls_hi) return g_options[k]->tint(cls, t);
+    for (int k = 0; g_opts[k]; k++)
+        if (cls >= g_opts[k]->cls_lo && cls <= g_opts[k]->cls_hi) return g_opts[k]->tint(cls, t);
     return false;
 }
 
@@ -263,9 +269,9 @@ void recolour_tint_draw(const int cls[2], float tint[RECOLOUR_TINT_FLOATS]) {
 }
 
 void recolour_tint(int cls, float tint[8]) {
-    for (int k = 0; g_options[k]; k++)
-        if (cls >= g_options[k]->cls_lo && cls <= g_options[k]->cls_hi) {
-            g_options[k]->tint(cls, tint);
+    for (int k = 0; g_opts[k]; k++)
+        if (cls >= g_opts[k]->cls_lo && cls <= g_opts[k]->cls_hi) {
+            g_opts[k]->tint(cls, tint);
             return;
         }
 }

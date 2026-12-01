@@ -507,6 +507,18 @@ std::string eow_fps_limit(Module &m, uint64_t a) {
                ": movk w", d, ", #0x3c88, lsl #16 (1/60 s: a slow frame) */");
 }
 
+// (walk speed, runtime/hle/qol.c rt_walk_speed_other) Zelda's move code (1.0.2: main+0x21adf90) loads the top speed of
+// her walk / run from its (acceleration, speed) table by how far the stick is pushed (`ldr s8, [x9]`, x19 her actor);
+// the runtime scales it by the Gameplay tab's walk speed
+std::string eow_walk_speed(Module &m, uint64_t a) {
+    uint32_t w = m.image_word(a);
+    check((w & 0xFFFFFC00) == 0xBD400000, a, w);  // ldr sT, [xN]
+    int t = (int)(w & 31), n = (int)((w >> 5) & 31);
+    return cat("{ extern float rt_walk_speed_other(uint64_t, float); uint32_t w_ = LD32(c->x[", n, "]); float m_; ",
+               "memcpy(&m_, &w_, 4); m_ = rt_walk_speed_other(c->x[19], m_); c->v[", t, "] = 0; memcpy(&c->v[", t, "], &m_, 4); }",
+               "  /* ", ax(a), ": ldr s", t, ", [x", n, "] (Zelda's walk speed) */");
+}
+
 // (widescreen, runtime/hle/widescreen.c rt_aspect_other) the code builds 16:9 (0x3fe38e39) as
 // `movz wD, #0x8e39; movk wD, #0x3fe3, lsl #16`: the movk gets the runtime's aspect instead
 std::string eow_aspect(Module &m, uint64_t a) {
@@ -531,6 +543,26 @@ std::string eow_spot(Module &m, uint64_t a) {
                "memcpy(&xy_[0], &c->v[", ra, "], 4); memcpy(&xy_[1], &c->v[", rb, "], 4); ",
                "rt_screen_spot(", idx, ", c->x[", rn, "], xy_); memcpy((void *)(uintptr_t)(c->x[", rn, "] + 0x30), xy_, 8); }",
                "  /* ", ax(a), ": stp s", ra, ", s", rb, ", [x", rn, ", #0x30] (a layout at a spot on screen: widescreen) */");
+}
+
+// (Text speed, runtime/hle/text_speed.c, as LA's TEXT_RATE_SITE / TEXT_SNAP_SITE) a message pane's update (1.0.2:
+// main+0x2695064, every message layout's) works out the frame its text may reach and, while the text animation is
+// short of it, plays on by its step (pane+0x100 x pane+0xfc, frames per character); otherwise it puts the frame there.
+// Fast reads a larger step; Instant takes the "there" branch at once.
+std::string eow_text_snap(Module &m, uint64_t a) {
+    uint32_t w = m.image_word(a);
+    check((w & 0xFF00001F) == 0x5400000A, a, w);  // b.ge
+    int64_t imm = (w >> 5) & 0x7FFFF;
+    if (imm & (1 << 18)) imm -= 1 << 19;
+    return cat("{ extern int rt_text_snap(void); if (rt_text_snap() || COND_GE(c)) goto L_", hexs(a + imm * 4), "; }",
+               "  /* ", ax(a), ": b.ge (message text at its frame: Instant goes there at once) */");
+}
+std::string eow_text_step(Module &m, uint64_t a) {
+    uint32_t w = m.image_word(a);
+    check(w == 0x2d5f8662, a, w);  // ldp s2, s1, [x19, #0xfc]
+    return cat("{ extern uint32_t rt_text_rate(uint32_t); c->v[2] = LD32(c->x[19] + 0xfc); ",
+               "c->v[1] = rt_text_rate(LD32(c->x[19] + 0x100)); }", "  /* ", ax(a),
+               ": ldp s2, s1, [x19, #0xfc] (a message pane's text step: Fast reads it larger) */");
 }
 
 // (debug, GEN_TRACE_STORE_OFF) every `str xT, [xN, #off]` and `stp` whose either slot is at one of these offsets: the
@@ -704,8 +736,11 @@ void build_other_patches(const std::string &game, const AddressTable *t, Module 
         P[T("FPS_LIMIT_30_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_60_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_FLAG_SITE")] = eow_fps_limit;
+        P[T("WALK_SPEED_SITE")] = eow_walk_speed;
         eow_font_box_skip = T("FONT_BOX_GLYPH_SKIP");
         P[T("FONT_BOX_GLYPH_SITE")] = eow_font_box_glyph;
+        P[T("TEXT_SNAP_SITE")] = eow_text_snap;
+        P[T("TEXT_STEP_SITE")] = eow_text_step;
         for (const char *n : {"FONT_FALLBACK_SITE_0", "FONT_FALLBACK_SITE_1", "FONT_FALLBACK_SITE_2", "FONT_FALLBACK_SITE_3"})
             P[T(n)] = eow_font_fallback;
         // (in name order, as gen.py: the index is the site's number for the runtime)

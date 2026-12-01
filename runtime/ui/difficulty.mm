@@ -71,7 +71,7 @@ extern "C" void general_draw(float scale) {
             settings_save();
     }
     bool la = !game_other();  // (another game on the engine: LA's own features stay out)
-    if (la && opt_choice("Text speed", &g_settings.text_speed, g_text_speeds, N_TEXT_SPEEDS, TEXT_SPEED_NORMAL,
+    if (opt_choice("Text speed", &g_settings.text_speed, g_text_speeds, N_TEXT_SPEEDS, TEXT_SPEED_NORMAL,
                    "How fast message text appears. Each message still waits for your button press."))
         settings_save();
     {   // (from Video, user 2026-11-12, after Text speed: a live preview, as an Off / On choice)
@@ -90,6 +90,15 @@ extern "C" void general_draw(float scale) {
                                   "Controllers keep working while another window is in front. macOS may ask for Input "
                                   "Monitoring permission."))
         input_apply_background(), settings_save();
+    {   // (LAS issue #817: ultrawide monitors; phones and tablets had it at the edges always, now their default.
+        // runtime/hle/hud_corners.c, and EoW's hud_eow.c)
+        static const char *const pos[] = {LN("Centered"), LN("At edges")};
+        if (g_settings.aspect != ASPECT_UNLOCKED) opt_disable_next(), opt_needs_next("Aspect ratio", "Unlocked");
+        if (opt_choice("HUD", &g_settings.hud_pos, pos, 2, PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,
+                       la ? "Where the hearts, items and rupees sit when the screen isn't 16:9."
+                          : "Where the hearts, map and items sit when the screen isn't 16:9."))
+            settings_save();
+    }
     if (la && opt_toggle("Hide Hero Mode icon", &g_settings.hide_hero_icon, false,
                    "Hides the Hero Mode emblem in the corner of the screen while playing a Hero Mode file."))
         settings_save();
@@ -147,7 +156,9 @@ extern "C" void difficulty_draw(float scale) {
         int wi = 0;  // (the closest step to the setting)
         for (int i = 0; i < N; i++)
             if (fabsf(mult[i] - g_settings.walk_speed) < fabsf(mult[wi] - g_settings.walk_speed)) wi = i;
-        if (opt_choice("Walk speed", &wi, names, N, 0, "How fast Link walks. Doesn't change the Pegasus Boots or swimming.")) {
+        if (opt_choice("Walk speed", &wi, names, N, 0,
+                       !game_other() ? "How fast Link walks. Doesn't change the Pegasus Boots or swimming."
+                                     : "How fast Zelda walks.")) {  // (Echoes of Wisdom: qol.c rt_walk_speed_other)
             g_settings.walk_speed = mult[wi];
             settings_save();
         }
@@ -161,6 +172,7 @@ extern "C" void difficulty_draw(float scale) {
     if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
                    "Mirrors the game world."))
         settings_save();
+    if (game_other()) { opt_end(); return; }  // (another game: the rows below are LA's own features)
     if (opt_toggle("Hookshot anything", &g_settings.cheat_hookshot, false,
                           "The Hookshot latches onto any wall or object, not just Hookshot targets."))
         settings_save();
