@@ -526,7 +526,7 @@ void warp_other_game_tick(Cpu *c) {
 // references (u16 indices into the string table) at +0x44, the room in the top byte of +0x58, the actor's kind (a
 // hash) at +0x5c. The strings start at the offset at +0x108, NUL-ended one after another (index 0 first).
 // An arrival point is an actor of kind 0x43e9426f; its name - the locator a level jump takes - is its first non-empty
-// reference (the next ones are how Link arrives: "AreaStartCommon:WalkIn").
+// reference (the next ones are how the player arrives: "AreaStartCommon:WalkIn").
 #include <ctype.h>
 #include <dirent.h>
 
@@ -541,6 +541,7 @@ typedef struct {
     unsigned char *b;
     long n;
     int count;           // actors
+    uint32_t a0;         // where they start
     const char **str;    // the string table
     int nstr;
 } Elo;
@@ -568,7 +569,7 @@ static bool elo_open(const char *level, Elo *e) {
         free(b);
         return false;
     }
-    e->b = b, e->n = n, e->count = (int)cnt;
+    e->b = b, e->n = n, e->count = (int)cnt, e->a0 = a0;
     for (long i = s0; i < n; i++) {  // (the strings, as they follow one another)
         e->str = realloc(e->str, sizeof *e->str * (size_t)(e->nstr + 1));
         e->str[e->nstr++] = (const char *)b + i;
@@ -576,7 +577,7 @@ static bool elo_open(const char *level, Elo *e) {
     }
     return true;
 }
-static const unsigned char *elo_actor(const Elo *e, int i) { return e->b + 0x120 + (size_t)i * ELO_ACTOR; }
+static const unsigned char *elo_actor(const Elo *e, int i) { return e->b + e->a0 + (size_t)i * ELO_ACTOR; }
 static const char *elo_ref(const Elo *e, const unsigned char *a, int k) {
     uint16_t h;
     memcpy(&h, a + 0x44 + 2 * k, 2);

@@ -460,7 +460,7 @@ extern "C" bool warp_other_tab_draw(float scale) {
         ImGui::TextDisabled("%s", L("No places found in the game files."));
         return false;
     }
-    if (frame - g_last_frame > 1) {  // (the tab just opened) open the area Link is in
+    if (frame - g_last_frame > 1) {  // (the tab just opened) open the area the player is in
         g_focus_prev.clear();
         for (int i = 0; i < (int)g_areas.size(); i++)
             if (area_here(g_areas[i], cur)) {
@@ -548,7 +548,7 @@ extern "C" bool warp_other_tab_draw(float scale) {
             Area &a = g_areas[ai];
             std::string ak = area_key(a);
             char cnt[48];
-            if (area_here(a, cur)) snprintf(cnt, sizeof cnt, "%s", L("Link is here"));
+            if (area_here(a, cur)) snprintf(cnt, sizeof cnt, "%s", L("You are here"));
             else snprintf(cnt, sizeof cnt, "%d", (int)a.entries.size());
             if (!searching) {
                 header(ak, L_line(a.name).c_str(), cnt, g_open.count(ak) > 0, ak, ai);
