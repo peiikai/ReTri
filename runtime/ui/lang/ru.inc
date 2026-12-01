@@ -280,6 +280,7 @@
 {"Gameplay", "Геймплей"},
 {"Walk speed", "Скорость ходьбы"},
 {"How fast Link walks. Doesn't change the Pegasus Boots or swimming.", "Как быстро ходит Линк. Не влияет на пегасовы сапоги и плавание."},
+{"How fast Zelda walks.", "Как быстро ходит Зельда."},
 {"1.25x or faster", "1.25x или быстрее"},
 {"Indoors", "В помещениях"},
 {"Use the walk speed in houses, caves and dungeons too.", "Скорость ходьбы действует и в домах, пещерах и подземельях."},

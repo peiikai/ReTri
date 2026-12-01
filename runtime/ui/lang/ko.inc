@@ -280,6 +280,7 @@
 {"Gameplay", "게임플레이"},
 {"Walk speed", "걷는 속도"},
 {"How fast Link walks. Doesn't change the Pegasus Boots or swimming.", "링크가 걷는 속도입니다. 페가수스의 신발과 수영 속도는 바뀌지 않습니다."},
+{"How fast Zelda walks.", "젤다가 걷는 속도입니다."},
 {"1.25x or faster", "1.25x 이상"},
 {"Indoors", "실내"},
 {"Use the walk speed in houses, caves and dungeons too.", "집, 동굴, 던전 안에서도 이 걷는 속도를 씁니다."},
