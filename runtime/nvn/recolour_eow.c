@@ -50,6 +50,8 @@ static int world(const char *t) {
     if (pre(t, "MI_Field_Beach_001_02") || pre(t, "MI_Field_Beach_001_03")) return E_SAND;
     if (pre(t, "MI_Field_Beach_001_0") || pre(t, "MI_Field_Beach_edge") || pre(t, "MI_Field_Beach_wall")) return E_WALL;
     // the pale sands (the Hyrule Field paths, the rivers'); the others are deep yellow, like the desert's
+    if (pre(t, "MI_Forest_f_road") || pre(t, "MI_Forest_joint_road")) return E_DUNE;  // (Suthorn's dirt paths: the
+    // forests' "road" is sand; the field's, MI_Plains_road_00, is the church's paving: kept)
     if (has(t, "_sand"))
         return pre(t, "MI_Plains_f_sand_01") || pre(t, "MI_Plains_joint_w_sand_a_01") || pre(t, "MI_River_") ? E_SAND : E_DUNE;
     if (has(t, "grass") || has(t, "Grass") || pre(t, "MI_Lawn")) return E_GRASS;
