@@ -3240,7 +3240,7 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 #define SNAP_HALF (8ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission)
 static RangeState rs_tab[512];
 static uint64_t rs_store_frame[512];  // (watch: the frame of the previous CPU write seen on a range's own pages)
 static int nrs;
@@ -3414,11 +3414,46 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     stat_snap_copies++;
     return e->copy;
 }
+// A copy a compute dispatch binds holds the GPU's writes into the game's memory, and only the copy does: the original
+// keeps what the CPU last put there. Dropped as it was (its entry evicted from a full table, or the copy released
+// after 10 s unused), the range's next use took the original again, and the game's GPU-kept data went back to what
+// it was when the copy was first made - minutes old. Around Hyrule Castle (after the Ganon echo) the game's 128 KB
+// buffers that the GPU and the CPU both write held 4-27 KB of the GPU's bytes only in their copies; the castle binds
+// more ranges than the table holds, so they were evicted every few seconds: trees and grass popped in and out and
+// cut grass flashed back (#152, GTX 960). So a dropped copy's GPU bytes go back into the original first, by
+// rs_copy_make's rule: a byte the GPU changed (copy != pristine) that the CPU didn't (original == pristine) takes the
+// GPU's value. That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when
+// `wait` and already queued; otherwise false, and the copy is kept. The store is the CPU's to the page write
+// tracking (watch_check): a range sharing those pages may count it once, the safe side (copied).
+static bool rs_write_back(RangeState *e, bool wait, const char *why) {
+    if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
+    if (e->seq > vk_completed_seq()) {
+        if (!wait || e->seq > renderer_issued_seq()) return false;
+        wait_why = "storage snapshot write-back";
+        vk_wait_seq(e->seq);
+    }
+    if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
+    const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
+    uint64_t n = 0;
+    for (uint64_t i = 0; i < e->size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    if (n) {
+        heap_clean(e->addr, e->size);
+        static int logged;
+        extern uint64_t renderer_exec_frame(void);
+        if (logged++ < 20 || getenv("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)renderer_exec_frame());
+    }
+    return true;
+}
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
     last = f;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].copy && f - rs_tab[i].frame > 600) rs_tab[i].copy = rs_tab[i].pristine = 0;
+    for (int i = 0; i < nrs; i++)
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)"))
+            rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges; renderer.m cf98fff / c3580a8). The CPU's rewrite of a range can't be seen in its
 // bytes (the light lists are rewritten with the same bytes while the view stands still, and the race is the GPU reading
@@ -3658,14 +3693,26 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (!e) {
         int k = nrs;
         if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
-            k = 0;
-            for (int i = 1; i < nrs; i++) if (rs_tab[i].frame < rs_tab[k].frame) k = i;
+            // Never one bound this frame: its binders so far took its copy or the original, and the range made again
+            // later in the frame gave the rest another one - a draw reading a copy taken before the frame's dispatch
+            // wrote the original (#152: more than 512 ranges in one frame on entering the castle grounds). Then the
+            // range goes in place this once, unrecorded, like every other binder of it this frame. The victim's GPU
+            // bytes go back into its original first (rs_write_back).
+            k = -1;
+            for (int i = 0; i < nrs; i++) if (rs_tab[i].frame < f && (k < 0 || rs_tab[i].frame < rs_tab[k].frame)) k = i;
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted")) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
+                                       (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",
+                                       cs_slot ? "compute" : "draw", (unsigned long long)f);
+                return addr;
+            }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
         } else nrs++;
         e = &rs_tab[k];
         memset(e, 0, sizeof *e);
         rs_store_frame[e - rs_tab] = 0;
-        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
+        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = vk_pending_seq();
         e->cs_bound = cs_slot;
         if (cs_slot) e->wclass = wclass_bit(snap_slot_class);
         if (!cs_slot) e->mode = RS_COPY, e->draw_bound = true;  // a draw's storage read: copied for good (see above)
@@ -3687,6 +3734,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return c;
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    e->seq = vk_pending_seq();
     if (e->frame == f) {  // (bound again this frame)
         if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);
         if (e->mode == RS_PLACE && cs_slot) return addr;
