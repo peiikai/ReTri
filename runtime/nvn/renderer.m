@@ -2886,9 +2886,12 @@ static void bind_textures(int stage, ShaderInfo *si) {
 // starts in place and is copied from the first CPU store into it instead - the probe is the fallback.
 // ~100 KB copied and hashed per frame in the field.
 // LARECOMP_OVERLAP_SNAP=0: off (everything in place).
-#define SNAP_RING (16u << 20)
+// Size: around Hyrule Castle the game's 128 KB buffers that compute dispatches read and the CPU rewrites are copies,
+// 44-66 of them at once, each with its pristine image: 11-17 MB of live copies, more than the 16 MB the ring had
+// (#152, vulkan/exec.c). The top 64 MB of the heap range, under EoW's ~3.15 GB heap.
+#define SNAP_RING (64u << 20)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, place_frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission; place_frame: rs_remake_in_place)
 static RangeState rs_tab[512];
 static int nrs;
 static uint64_t snap_ring_base, snap_ring_off;
@@ -2955,16 +2958,41 @@ static uint64_t ring_take(uint64_t need, const RangeState *skip) {
 // what it was copied from right behind it, and a remake merges: a byte the GPU changed (copy != pristine) that the
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
+// The ring all live copies (#152: the castle's, vulkan/exec.c rs_remake). Dropping the copy and taking the original
+// lost the GPU's bytes in it, and the frame's later binders made a copy again: a dispatch and the draws after it on
+// different storage. So the old copy is made current where it is: once the GPU is done with it (its last bind's
+// command buffer, rs_last_seq, waited for if committed) the CPU's changes go into it by the merge rule below; with
+// that command buffer still being recorded the old copy as it is, the CPU's changes waiting for the next frame. No
+// copy yet: the original, for every binder this frame (place_frame).
+static bool rs_seq_done(uint64_t seq);
+static uint64_t rs_last_seq;  // (snap_storage: the entry's seq before this bind)
+static uint64_t rs_remake_in_place(RangeState *e, uint64_t h) {
+    extern uint64_t renderer_exec_frame(void);
+    uint64_t f = renderer_exec_frame();
+    { static int warned; if (warned++ < 3) LOG("[snap] copy ring full: %llx+%llu (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)f); }
+    if (!e->copy) { e->place_frame = f; return e->addr; }
+    if (!rs_seq_done(rs_last_seq)) {
+        pthread_mutex_lock(&cb_lock);
+        bool committed = rs_last_seq <= submit_seq;
+        pthread_mutex_unlock(&cb_lock);
+        if (!committed) return e->copy;
+        renderer_wait_seq_now(rs_last_seq);
+    }
+    uint8_t *cp = (uint8_t *)(uintptr_t)e->copy;
+    const uint8_t *o = (const uint8_t *)(uintptr_t)e->addr;
+    if (e->pristine) {
+        uint8_t *p = (uint8_t *)(uintptr_t)e->pristine;
+        for (uint64_t i = 0; i < e->size; i++) if (o[i] != p[i]) cp[i] = p[i] = o[i];
+    } else memcpy(cp, o, e->size);
+    e->hash = h, e->gen = snap_gen;
+    return e->copy;
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t need = (e->size * (keep ? 2 : 1) + 255) & ~255ull;
     uint64_t old = e->copy, old_p = e->pristine;
     uint64_t at = ring_take(need, e);
-    if (!at) {  // (the ring is all live copies: not in practice - 512 entries, most far smaller)
-        static int warned; if (warned++ < 3) LOG("[snap] copy ring full: %llx+%llu in place\n", (unsigned long long)e->addr, (unsigned long long)e->size);
-        e->copy = e->pristine = 0; e->hash = h;
-        return e->addr;
-    }
+    if (!at) return rs_remake_in_place(e, h);
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
@@ -3328,7 +3356,9 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return rs_copy_make(e, range_hash(addr, size));  // the probe frame
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    rs_last_seq = e->seq;
     e->seq = renderer_fence_seq();
+    if (e->place_frame == f) return addr;  // (no room for a copy this frame: every binder in place)
     if (e->mode != RS_COPY && rs_cpu_wrote[e - rs_tab]) {  // a CPU store hit its page since the last bind
         int k = (int)(e - rs_tab);
         int inside = rs_cpu_wrote[k] == 2;

@@ -3237,10 +3237,13 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 // into a copy survive; a copy unused for 10 s is released. At ~100 KB a frame that wait is long satisfied; a half
 // filling within one submission (not a real case) binds the original for that draw.
 // LARECOMP_OVERLAP_SNAP=0: off (everything in place, as before: shows the race).
-#define SNAP_HALF (8ull << 20)
+// Size: around Hyrule Castle the game's 128 KB buffers that compute dispatches read and the CPU rewrites are copies,
+// 44-66 of them at once, each with its pristine image: 11-17 MB of live copies, more than the 16 MB the ring had - it
+// ran full, and the remakes that found no room took the original (#152, GTX 960). 64 MB, committed on Windows.
+#define SNAP_HALF (32ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; uint64_t place_frame; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission; place_frame: rs_remake)
 static RangeState rs_tab[512];
 static uint64_t rs_store_frame[512];  // (watch: the frame of the previous CPU write seen on a range's own pages)
 static int nrs;
@@ -3446,6 +3449,45 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
                 (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)renderer_exec_frame());
     }
     return true;
+}
+// A copy of e's range made again (or for the first time) at a bind: rs_copy_make, and what every binder of the range
+// takes for the rest of the frame when the ring has no room (full of live copies, or its other half still being
+// recorded). Taking the original then, while the entry kept its old copy, split the frame: the dispatch that found no
+// room wrote the original and the frame's later draws read the old copy (e->frame == f: e->copy), minutes old - trees
+// and grass popped in and out and cut grass flashed back around Hyrule Castle (#152; the copy ring full there, with
+// the snapshots off it was fine). So the old copy is made current where it is: once the GPU is done with it (its last
+// bind's submission, `last`, waited for if queued) the CPU's changes go into it by rs_copy_make's merge rule; with
+// that submission still being recorded the old copy as it is, the CPU's changes waiting for the next frame. No copy
+// yet: the original, for every binder this frame (place_frame).
+// The first copy of a range a dispatch wrote in place takes the GPU's writes too: made once its last bind's
+// submission is done (waited for if queued), not from the original's bytes before them.
+static uint64_t rs_remake(RangeState *e, uint64_t h, uint64_t last, uint64_t f) {
+    if (!e->copy && e->cs_bound && last > vk_completed_seq() && last <= renderer_issued_seq()) {
+        wait_why = "storage snapshot (first copy)";
+        vk_wait_seq(last);
+    }
+    uint64_t c = rs_copy_make(e, h);
+    if (c) return c;
+    if (!e->copy) { e->place_frame = f; return e->addr; }
+    if (last > vk_completed_seq()) {
+        if (last > renderer_issued_seq()) return e->copy;
+        wait_why = "storage snapshot ring full";
+        vk_wait_seq(last);
+    }
+    uint64_t span = e->size * (e->pristine ? 2 : 1);
+    if (heap_noncoherent()) plat_cache_op(e->copy, span, true);  // (the GPU's writes, not stale CPU lines)
+    uint8_t *cp = (uint8_t *)(uintptr_t)e->copy;
+    const uint8_t *o = (const uint8_t *)(uintptr_t)e->addr;
+    if (e->pristine) {
+        uint8_t *p = (uint8_t *)(uintptr_t)e->pristine;
+        for (uint64_t i = 0; i < e->size; i++) if (o[i] != p[i]) cp[i] = p[i] = o[i];
+    } else memcpy(cp, o, e->size);
+    heap_clean(e->copy, span);
+    e->hash = h, e->gen = snap_gen;
+    static int logged;
+    if (logged++ < 20) LOG("[snap] %llx+%llu remade in its old copy: the ring is full (frame %llu)\n", (unsigned long long)e->addr,
+                           (unsigned long long)e->size, (unsigned long long)f);
+    return e->copy;
 }
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
@@ -3734,19 +3776,25 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         return c;
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    uint64_t last = e->seq;
     e->seq = vk_pending_seq();
     if (e->frame == f) {  // (bound again this frame)
         if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);
+        if (e->place_frame == f) return addr;  // (no room for a copy this frame: every binder in place, rs_remake)
         if (e->mode == RS_PLACE && cs_slot) return addr;
-        if (!cs_slot && e->mode != RS_COPY) {  // (a draw's storage read of a range probed / settled in place this frame: copied for good)
+        // A draw's storage read of a range bound in place this frame: copied for good from the next frame. A copy now
+        // would be the original's bytes before this frame's dispatches wrote it, and the draw would read those (#152:
+        // the castle's grass buffers, written by a dispatch and drawn from in their first frame). A probe's copy is
+        // the frame's storage already.
+        if (!cs_slot && e->mode == RS_PLACE) {
             e->mode = RS_COPY;
-            rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
-            c = rs_copy_make(e, range_hash(addr, size));
-            return c ? c : addr;
+            e->place_frame = f;
+            rs_log(e, "-> copy from the next frame (a draw's storage read)", cs_slot, f);
+            return addr;
         }
+        if (!cs_slot && e->mode != RS_COPY) e->mode = RS_COPY, rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
         if (e->copy) return e->copy;
-        c = rs_copy_make(e, e->hash);
-        return c ? c : addr;
+        return rs_remake(e, e->hash, last, f);
     }
     // probe again on a new level or after 10 s unused - only the hash fallback's in-place ranges: a copied range stays
     // copied (a draw's storage read, a CPU store seen), a watched one just gets its pages armed again
@@ -3763,8 +3811,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (!cs_slot && e->mode != RS_COPY) {  // a draw reads it as storage: copied for good (see above)
         e->mode = RS_COPY;
         rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
-        c = rs_copy_make(e, range_hash(addr, size));
-        return c ? c : addr;
+        return rs_remake(e, range_hash(addr, size), last, f);
     }
     if (e->mode == RS_PLACE && e->cs_bound && watch_on()) {  // (tracked: the OS's dirty bits decide, no hash)
         uint32_t since = e->wgen;
@@ -3794,16 +3841,14 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
                      e->wclass & 1 ? "a program stores into it" : e->wclass == 2 ? "an input" : "use not known yet");
             rs_log(e, why, cs_slot, f);
         }
-        c = rs_copy_make(e, range_hash(addr, size));
-        return c ? c : addr;
+        return rs_remake(e, range_hash(addr, size), last, f);
     }
     if (e->mode == RS_PLACE && !again && e->cs_bound) return addr;
     uint64_t h = range_hash(addr, size);
     if (again && !e->draw_bound) {  // (a draw-read range stays a copy across levels)
         e->mode = RS_PROBE;
         rs_log(e, "probe again (level / unused)", cs_slot, f);
-        c = rs_copy_make(e, h);
-        return c ? c : addr;
+        return rs_remake(e, h, last, f);
     }
     switch (e->mode) {
     case RS_PLACE:  // (never a compute slot's: a change can only be the CPU's)
@@ -3820,8 +3865,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         if (h == e->hash && e->copy) return e->copy;  // unchanged: the copy (maybe GPU-written: its state) is current
         break;
     }
-    c = rs_copy_make(e, h);
-    return c ? c : addr;
+    return rs_remake(e, h, last, f);
 }
 
 // (debug) LARECOMP_LOG_BINDS=1: guest memory the GPU reads in place, per frame (bytes bound; distinct ranges once),
