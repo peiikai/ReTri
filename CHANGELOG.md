@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows: `eowrecomp.log` now always shows the latest run. It could stay on an older one.
 - Remove tilt-shift blur: the top of the screen is now sharp too in places that blur by distance, such as the
   castle town square, the castle hall and some caves (#190).
+- Trees and grass no longer pop in and out around Hyrule Castle and in other busy places, and cut grass no longer
+  flashes back (#152, seen on a GTX 960). Game data that the graphics card writes could go back to an older copy.
 
 ## [0.2.0] - 2026-12-01
 
