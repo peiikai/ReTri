@@ -12,7 +12,7 @@
 #include "../settings.h"
 #include "recolour.h"
 
-enum { E_HAIR = 1, E_CLOAK, E_BODY, E_SHIELD, E_HEART, E_GRASS, E_LEAVES, E_SAND, E_WATER, E_FENCE, E_WALL, E_HOUSE, E_ROOF };
+enum { E_HAIR = 1, E_CLOAK, E_BODY, E_SHIELD, E_HEART, E_GRASS, E_LEAVES, E_SAND, E_WATER, E_FENCE, E_WALL, E_HOUSE, E_ROOF, E_DUNE };
 
 static bool has(const char *t, const char *p) { return strstr(t, p) != NULL; }
 static bool pre(const char *t, const char *p) { return !strncmp(t, p, strlen(p)); }
@@ -53,7 +53,9 @@ static int world(const char *t) {
     if (pre(t, "MI_Field_Beach_001_06")) return E_GRASS;
     if (pre(t, "MI_Field_Beach_001_02") || pre(t, "MI_Field_Beach_001_03")) return E_SAND;
     if (pre(t, "MI_Field_Beach_001_0") || pre(t, "MI_Field_Beach_edge") || pre(t, "MI_Field_Beach_wall")) return E_WALL;
-    if (has(t, "_sand") || has(t, "Desert_sand")) return E_SAND;
+    // the pale sands (the Hyrule Field paths, the rivers'); the others are deep yellow, like the desert's
+    if (has(t, "_sand"))
+        return pre(t, "MI_Plains_f_sand_01") || pre(t, "MI_Plains_joint_w_sand_a_01") || pre(t, "MI_River_") ? E_SAND : E_DUNE;
     if (has(t, "grass") || has(t, "Grass") || pre(t, "MI_Lawn")) return E_GRASS;
     if (has(t, "_wall") || has(t, "_Wall")) return E_WALL;
     return 0;
@@ -139,12 +141,16 @@ static const Typical k_typ[] = {
     [E_HEART] = {0, 1, 1, 0.1f, 0.3f, 0.5f},
     [E_GRASS] = {150, 0.88f, 0.72f, 0.25f, 0.12f, 0.35f},  // (the south's and the desert's are lime, ~70)
     [E_LEAVES] = {125, 0.95f, 0.4f, 0.17f, 0.12f, 0.35f},  // (the hedges' yellow flowers stay out)
-    [E_SAND] = {33, 0.2f, 0.88f, 0.08f, 0.06f, 0.35f},  // (the pale paths; the desert's is deeper)
+    // (the dirt paths. The church's pale paving is drawn with them, in the same ground draw: it is greyer, ~0.13, and
+    // stays below min_sat. Measured from the paths, the colour keeps their grain: from the paving it was too pale, and
+    // the paths' saturation was multiplied past 1, flat)
+    [E_SAND] = {32, 0.5f, 0.85f, 0.08f, 0.4f, 0.35f},
     [E_WATER] = {200, 0.7f, 0.6f, 0.18f, 0.15f, 0.5f},
     [E_FENCE] = {25, 0.6f, 0.55f, 0.08f, 0.15f, 0.35f},
     [E_WALL] = {40, 0.28f, 0.74f, 0.1f, 0.08f, 0.35f},
     [E_HOUSE] = {22, 0.8f, 0.55f, 0.05f, 0.6f, 0.35f},  // (the roof tiles in the houses' maps; their wood is paler)
     [E_ROOF] = {51, 0.79f, 0.56f, 0.08f, 0.2f, 0.35f},  // (the thatched roofs: Suthorn Village)
+    [E_DUNE] = {38, 0.85f, 0.85f, 0.1f, 0.3f, 0.35f},  // (the deep yellow sands: the desert, the forests' paths)
 };
 
 static const CosColour *row(int cls, int *slot) {
@@ -155,7 +161,7 @@ static const CosColour *row(int cls, int *slot) {
     case E_HEART: *slot = COL_SLOT_HEARTS; return &g_settings.hearts;
     case E_GRASS: *slot = COL_SLOT_GRASS; return &g_settings.grass;
     case E_LEAVES: *slot = COL_SLOT_LEAVES; return &g_settings.leaves;
-    case E_SAND: *slot = COL_SLOT_SAND; return &g_settings.sand;
+    case E_SAND: case E_DUNE: *slot = COL_SLOT_SAND; return &g_settings.sand;
     case E_WATER: *slot = COL_SLOT_WATER; return &g_settings.water;
     case E_FENCE: *slot = COL_SLOT_FENCES; return &g_settings.fences;
     case E_WALL: *slot = COL_SLOT_WALLS; return &g_settings.walls;
@@ -175,5 +181,5 @@ static bool tint(int cls, float t[8]) {
     return true;
 }
 
-RecolourOption g_recolour_eow = {"eow", NULL, 0, E_HAIR, E_ROOF, tint};
+RecolourOption g_recolour_eow = {"eow", NULL, 0, E_HAIR, E_DUNE, tint};
 void recolour_eow_sources(void) { sources(); }
