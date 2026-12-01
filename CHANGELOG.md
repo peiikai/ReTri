@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Vulkan: when the graphics card resets (device lost), the error now says the graphics driver stopped responding,
+  not just "ReTri stopped because of an error". On Windows the log now names the game's functions in a crash.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
 - The in-game menu's Warp opens again with a save loaded (it showed "Load a save first.").

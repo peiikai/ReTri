@@ -768,9 +768,23 @@ void plat_print_backtrace(void) {
     USHORT n = RtlCaptureStackBackTrace(0, 64, bt, NULL);
     uint64_t exe = (uint64_t)(uintptr_t)GetModuleHandleA(NULL);
     for (int i = 0; i < n; i++) {
-        uint64_t pc = (uint64_t)(uintptr_t)bt[i], off = 0;
+        uint64_t pc = (uint64_t)(uintptr_t)bt[i], off = 0, foff = 0;
         const char *s = plat_symbol(pc, &off);
-        if (!s) s = rt_host_fn_name(pc, &off);
+        // Game code (eowgame.dll) as f_<guest addr>: a bare DLL offset can only be mapped with the player's own build
+        // of the game library (#169). (Only when the function starts in the same module as pc.)
+        const char *f = rt_host_fn_name(pc, &foff);
+        HMODULE mp = NULL, mf = NULL;
+        if (f && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    (LPCSTR)(uintptr_t)pc, &mp) &&
+            GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCSTR)(uintptr_t)(pc - foff), &mf) && mp == mf) {
+            if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx (%s+%llx)\n", i, (unsigned long long)pc, f,
+                           (unsigned long long)foff, s, (unsigned long long)off);
+            else fprintf(stderr, "  #%-2d %016llx %s+%llx (eowrecomp+%llx)\n", i, (unsigned long long)pc, f,
+                         (unsigned long long)foff, (unsigned long long)(pc - exe));
+            continue;
+        }
+        if (!s) s = f, off = foff;
         if (s) fprintf(stderr, "  #%-2d %016llx %s+%llx\n", i, (unsigned long long)pc, s, (unsigned long long)off);
         else fprintf(stderr, "  #%-2d %016llx eowrecomp+%llx\n", i, (unsigned long long)pc,
                      (unsigned long long)(pc - exe));
