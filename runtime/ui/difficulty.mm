@@ -138,13 +138,14 @@ extern "C" void general_draw(float scale) {
 // Plain levers, each at the game's own value by default (Default, off), as option rows (option_rows.h).
 extern "C" void difficulty_draw(float scale) {
     opt_begin("##gameplay", scale);
-    opt_section("Gameplay");
-    if (game_other()) {  // (EoW: only the rows that work there - the others read LA's state)
+    if (game_other()) {  // (EoW: only the rows that work there, in LAS's order - the others read LA's state)
+        opt_section("General");  // (LAS: Language, Hookshot anything, No Guardian Acorns, Mirror mode, Walk speed)
         if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false, "Mirrors the game world."))
             settings_save();
         opt_end();
         return;
     }
+    opt_section("Gameplay");
     {
         // (the multiplier itself, user 2026-11-12: it was Brisk / Running / Sprinting / Zoomies)
         static const char *const names[] = {LN("Normal"), "1.25x", "1.5x", "1.75x", "2x", "2.25x", "2.5x"};
