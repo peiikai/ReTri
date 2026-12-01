@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   follow it too, with At edges as their default. From LAS Recomp.
 - Mirror mode (Gameplay tab, from LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
   The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
+- Difficulty settings (Gameplay tab), as in LAS Recomp: Damage taken (half up to 8x) and One-hit KO. Healing is
+  unchanged.
 
 ### Changed
 - Resolution above the window's size (2x-8x) now looks smoother: each window pixel averages all the game pixels it
