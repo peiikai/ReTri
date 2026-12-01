@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   refills. They work on every supported game version.
 - Save Editor in the in-game menu, in the same place as in LAS Recomp: max hearts, health, rupees and the energy
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
+- "Text speed" setting (General tab): Normal (the game's own, default), Fast or Instant message text. Each message
+  still waits for your button press. From LAS Recomp.
 - "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, map and item buttons can sit at the
   screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default). Phones and tablets now
   follow it too, with At edges as their default. From LAS Recomp.

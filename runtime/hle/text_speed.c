@@ -3,6 +3,8 @@
 // window opens; Fast plays it at a larger step, Instant puts the page's end on screen at once (the pane's own branch
 // for text already at the end). Neither touches the window's states, so a page still waits for the button, and
 // questions, item text and timed lines run as in the game.
+// EoW (game_other) has the same pane update at its own address and reads the step there instead (TEXT_STEP_SITE, both
+// generators' EoW patches): the same two functions answer.
 #include <string.h>
 
 #include "../settings.h"
