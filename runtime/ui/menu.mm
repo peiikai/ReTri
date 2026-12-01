@@ -1888,14 +1888,12 @@ static void bar_draw(ImGuiIO &io, float scale) {
         bar_entry(dl, x, y, w, ph, pad, tfs, k == g_bar_cur, hot, L(g_bar_names[k]), scale);
         x += w + gap;
     }
-    // the close X at the right end (the cursor on it: a ring round it)
+    // the close X at the right end (the cursor on it: the X lit, as under the mouse - a ring round it as well drew
+    // the theme's corner brackets twice, one set inside the other, whenever the mouse was on it)
     float bx = ph;
     ImVec2 xp(wp.x + ws.x - in - bx, y);
-    if (g_bar_cur == BAR_CLOSE)
-        plastic_pill(dl, ImVec2(xp.x - 5 * scale, xp.y - 5 * scale), ImVec2(xp.x + bx + 5 * scale, xp.y + bx + 5 * scale),
-                     bx * 0.5f + 5 * scale, pt.tab_sel, 7 * scale, 1.0f, scale, true);
     ImGui::SetCursorScreenPos(xp);
-    if (plastic_close_button(bx, scale)) set_open(false);
+    if (plastic_close_button(bx, scale, g_bar_cur == BAR_CLOSE)) set_open(false);
     if (ImGui::IsItemHovered() && mouse_moved && g_bar_cur != BAR_CLOSE)
         g_bar_cur = BAR_CLOSE, menu_sfx_play(MENU_SFX_CURSOR);
     ImGui::End();
