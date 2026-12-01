@@ -1432,6 +1432,13 @@ void vk_exec_init(void) {
     const char *se = getenv("LARECOMP_VK_STRUCTURE");
     LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
         se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
+    // Predicated forward skips as an `if` in the pc state machine (shader.h maxwell_glsl_bra_if) on NVIDIA, where the
+    // RTX 50 driver (621.40) lost the device with an invalid instruction pointer in the Gerudo boss's vertex effect:
+    // the skipped lanes went back through the dispatcher. LARECOMP_VK_BRA_IF=0 / =1 overrides.
+    const char *bi = getenv("LARECOMP_VK_BRA_IF");
+    maxwell_glsl_bra_if = bi ? atoi(bi) != 0 : g_vk.props.vendorID == 0x10DE;  // (NVIDIA)
+    LOG("[vk] predicated forward skips as if %s (%s)\n", maxwell_glsl_bra_if ? "on" : "off",
+        bi ? "LARECOMP_VK_BRA_IF" : "default for this GPU");
     // c1 inlined and the hot constant buffer words as push constants by default on Mali and Adreno. Mesa's PanVK reads
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304

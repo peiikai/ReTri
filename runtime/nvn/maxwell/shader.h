@@ -143,6 +143,10 @@ extern bool maxwell_gmem_fs_miss;
 // variables form's pipelines (#526).
 extern bool maxwell_glsl_stack_vars;
 extern bool maxwell_glsl_structured;  // (the backend's default for this GPU: LARECOMP_VK_STATIC_STACKS / _STRUCTURE override)
+// (GLSL) A predicated forward BRA that only skips an instruction run is emitted as an `if` instead of a pc assignment
+// back through the dispatcher. On by default on NVIDIA (exec.c vk_exec_init; LARECOMP_VK_BRA_IF=1 / =0 overrides): the
+// RTX 50 driver (621.40) lost the device with an invalid instruction pointer in the Gerudo boss's spinning attack.
+extern bool maxwell_glsl_bra_if;
 extern bool maxwell_glsl_push;  // (the backend's default: c1 inlined + push constants; LARECOMP_VK_INLINE_C1 / _PUSH_CB override)
 // (GLSL) fmin / fmax / saturate as the GPU's own min / max / clamp instead of the helpers that test for NaN: for GPUs
 // whose min / max return the operand that isn't NaN and whose clamp to [0, 1] saturates NaN to 0 (Adreno, as D3D

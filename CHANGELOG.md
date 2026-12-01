@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- NVIDIA RTX 50 (driver 621.40): the Gerudo boss's spinning attack no longer crashes the game (#169). A
+  shader effect in that attack made the driver reset the graphics card. Found and fixed by @WhiteBison1111.
 - Vulkan: when the graphics card resets (device lost), the error now says the graphics driver stopped responding,
   not just "ReTri stopped because of an error". On Windows the log now names the game's functions in a crash.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
