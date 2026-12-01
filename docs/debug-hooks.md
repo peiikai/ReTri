@@ -169,10 +169,14 @@ It is a debug option, not in `--help`. The shaders are prepared first, as with `
 
 One `frame:level:locator` entry: the warp is queued at exactly that frame, so pick one after the save is in play. The
 level and locator are a place from the game's level files, as in the overlay menu's Warp tab;
-`LARECOMP_LOG_PLACES=1` logs them all as `[place]` lines.
+`LARECOMP_LOG_PLACES=1` logs them all as `[place]` lines (with their room and position).
 
 Use it with `--load-save` (to get into a save) and `LARECOMP_SAVE_DIR` (so the run does not touch real saves).
 `LARECOMP_WARP_TOUR=<from>[:<to>]` warps to every place in turn instead, with a screenshot of each in `build/tour/`.
+
+Through the Warp tab (with `LARECOMP_MENU_AT` and `LARECOMP_MENU_TAB=4`): `LARECOMP_WARP_SHOW=<name or locator>` opens
+the list on that place and shows it on the map; `LARECOMP_WARP_MENU_PICK=<name or locator>` warps there as picking it
+does.
 
 ### Places with no spawn point, and fights already won (Echoes of Wisdom)
 
@@ -370,7 +374,7 @@ Read by scripts in `tools/`, not by the app.
 ## Link's Awakening only
 
 These come from LAS Recomp and still read, but do nothing in Echoes of Wisdom: their hooks or game addresses are
-LA's, or they need the randomizer, which is off. `LARECOMP_TEST_CRASH`, `SHOTS`, `WARP_ON_LOAD`, `WARP_MENU_PICK`,
+LA's, or they need the randomizer, which is off. `LARECOMP_TEST_CRASH`, `SHOTS`, `WARP_ON_LOAD`,
 `SHADER_TOUR`, `PLACE`, `PLACE_Y`, `LOG_LINK`, `GIVE_ITEM`, `SET_FLAGS`, `LOG_FLAGS`, `CHEATS`, `COSMETICS`, `DAMAGE`,
 `WALK_SPEED`, `MOVE_360`, `NO_BUFF`, `HOOKSHOT_8WAY`, `HOOKSHOT_LOG`, `WEATHER`, `WEATHER_HARM`, `WEATHER_PUSH`,
 `LOG_WEATHER`, `PACE`, `RANDO_SEED`, and the seed and `vanilla` forms of `REBOOT_AT`.
