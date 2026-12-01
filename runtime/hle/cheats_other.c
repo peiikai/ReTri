@@ -70,8 +70,30 @@ static float energy_max(uint64_t r) {
 static _Atomic int g_once;  // the one-time buttons (render thread) for the game thread
 enum { ONCE_HEARTS = 1, ONCE_ENERGY = 2, ONCE_RUPEES = 4 };
 void cheats_other_once(int what) { atomic_fetch_or(&g_once, what); }
+// Difficulty (Gameplay tab: Damage taken, One-hit KO; runtime/ui/difficulty.mm rt_damage, as LA's). Enemy hits, falls
+// and the rest lower the health field without a damage step we could patch (no store with its offset does it), so
+// each frame a drop since the last frame is taken as a hit and rescaled: health = last - rt_damage(drop). A drop to 0
+// is left alone (the game may already be ending the life). Not a hit: another status (a level or save loaded), or an
+// edit from the menu's Save Editor (it reads the status through cheats_other_status, below).
+static _Atomic int g_status_edited;
+static void difficulty_tick(uint64_t r) {
+    static uint64_t last_r;
+    static int32_t last_hp;
+    int32_t hp = I32(r, HP);
+    if (r != last_r || atomic_exchange(&g_status_edited, 0)) { last_r = r, last_hp = hp; return; }
+    if (hp > 0 && hp < last_hp) {
+        extern int32_t rt_damage(int32_t dmg, int32_t shift);
+        int32_t want = last_hp - rt_damage(last_hp - hp, 0);
+        if (want < 0) want = 0;
+        if (want > I32(r, MAX_HP)) want = I32(r, MAX_HP);
+        if (ENV("LARECOMP_LOG_DAMAGE")) LOG("[difficulty] EoW health %d -> %d: now %d\n", last_hp, hp, want);
+        if (want != hp) I32(r, HP) = hp = want;
+    }
+    last_hp = hp;
+}
+
 bool cheats_other_ready(void) { return status_r() != 0; }
-uint64_t cheats_other_status(void) { return status_r(); }  // (player_other.h: the Save Editor's too)
+uint64_t cheats_other_status(void) { atomic_store(&g_status_edited, 1); return status_r(); }  // (player_other.h: the Save Editor's)
 
 // Game thread, once a frame
 void cheats_other_tick(void) {
@@ -87,6 +109,7 @@ void cheats_other_tick(void) {
     }
     uint64_t r = status_r();
     if (!r) return;
+    difficulty_tick(r);
     static long drain_at = -2;  // (test) LARECOMP_CHEATS_DRAIN=<frame>[,<frame>...]: a quarter heart and no energy left
     static const char *drain;
     if (drain_at == -2) drain = getenv("LARECOMP_CHEATS_DRAIN"), drain_at = drain ? atol(drain) : -1;

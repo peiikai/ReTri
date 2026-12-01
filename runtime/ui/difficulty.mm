@@ -1,5 +1,5 @@
 // Gameplay and General tabs (Gameplay was Difficulty): walk speed (runtime/hle/qol.c rt_walk_speed), damage taken multiplier / one-hit KO
-// (applied where the game computes Link's damage, see runtime/gen/patches.cpp DAMAGE_*_SITES); rt_hero_mode() reads the game's own Hero Mode flag (PlayerStatus+0x120 = save
+// (applied where the game computes Link's damage, see runtime/gen/patches.cpp DAMAGE_*_SITES; EoW: runtime/hle/cheats_other.c); rt_hero_mode() reads the game's own Hero Mode flag (PlayerStatus+0x120 = save
 // 0x55E0). Settings persist in larecomp.ini (g_settings.diff_*).
 #include "../game_addresses.h"
 #include <math.h>
@@ -138,8 +138,9 @@ extern "C" void general_draw(float scale) {
 // Plain levers, each at the game's own value by default (Default, off), as option rows (option_rows.h).
 extern "C" void difficulty_draw(float scale) {
     opt_begin("##gameplay", scale);
-    opt_section("Gameplay");
-    {
+    bool la = !game_other();  // (another game: only the Difficulty rows, runtime/hle/cheats_other.c)
+    if (la) opt_section("Gameplay");
+    if (la) {
         // (the multiplier itself, user 2026-11-12: it was Brisk / Running / Sprinting / Zoomies)
         static const char *const names[] = {LN("Normal"), "1.25x", "1.5x", "1.75x", "2x", "2.25x", "2.5x"};
         static const float mult[] = {1, 1.25f, 1.5f, 1.75f, 2, 2.25f, 2.5f};
@@ -158,13 +159,13 @@ extern "C" void difficulty_draw(float scale) {
             settings_save();
         opt_child_end();
     }
-    if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
+    if (la && opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
                    "Mirrors the game world."))
         settings_save();
-    if (opt_toggle("Hookshot anything", &g_settings.cheat_hookshot, false,
+    if (la && opt_toggle("Hookshot anything", &g_settings.cheat_hookshot, false,
                           "The Hookshot latches onto any wall or object, not just Hookshot targets."))
         settings_save();
-    if (opt_toggle("Disable Guardian Acorns / Pieces of Power", &g_settings.no_buff_drops, false,
+    if (la && opt_toggle("Disable Guardian Acorns / Pieces of Power", &g_settings.no_buff_drops, false,
                           "Disables Guardian Acorns and Pieces of Power from spawning."))
         settings_save();
     opt_section("Difficulty");
@@ -179,7 +180,9 @@ extern "C" void difficulty_draw(float scale) {
         g_settings.diff_damage = mult[di];
         settings_save();
     }
-    if (opt_toggle("One-hit KO", &g_settings.diff_ohko, false, "One hit and Link is down, no matter how many hearts he has."))
+    if (opt_toggle("One-hit KO", &g_settings.diff_ohko, false,
+                   la ? "One hit and Link is down, no matter how many hearts he has."
+                      : "One hit and Zelda is down, no matter how many hearts she has."))
         settings_save();
     opt_end();
 }
