@@ -169,10 +169,10 @@ extern "C" void difficulty_draw(float scale) {
             settings_save();
         opt_child_end();
     }
-    if (game_other()) { opt_end(); return; }  // (another game: the rows below are LA's own features)
     if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
                    "Mirrors the game world."))
         settings_save();
+    if (game_other()) { opt_end(); return; }  // (another game: the rows below are LA's own features)
     if (opt_toggle("Hookshot anything", &g_settings.cheat_hookshot, false,
                           "The Hookshot latches onto any wall or object, not just Hookshot targets."))
         settings_save();

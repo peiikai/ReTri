@@ -1555,7 +1555,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
     else
         for (int i : order)
-            tabs[ntabs++] = {names[i], i, in_game || i != 5};  // (another game: Gameplay has its walk speed only)
+            tabs[ntabs++] = {names[i], i, in_game || i != 5};  // (another game: Gameplay has walk speed and mirror mode)
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;
