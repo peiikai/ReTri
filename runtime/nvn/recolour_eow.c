@@ -1,8 +1,9 @@
 // Cosmetics for Echoes of Wisdom (game_other): the Cosmetics page's colour rows as live recolours by draw (recolour.c),
-// found in EoW's own files by texture name. Zelda (her default outfit's hood, dress and hair), the shield, the HUD's
-// hearts, and the overworld's grass, leaves, sand, water, fences, walls and houses. The overworld's maps are in three
-// places: sharedtexture/ (one material a file, MI_<area>_<thing>.bntx: only the rows' files are read), the areas' own
-// models (map/Field_*.bfres) and the objects' (trees, lawns, fences, houses: map/ and actor/).
+// found in EoW's own files by texture name. Zelda (her default outfit's hood, dress and hair), the HUD's hearts, and
+// the overworld's grass, leaves, sand, water, fences, walls and houses. (No shield row: it couldn't be checked in
+// game.) The overworld's maps are in three places: sharedtexture/ (one material a file, MI_<area>_<thing>.bntx: only
+// the rows' files are read), the areas' own models (map/Field_*.bfres) and the objects' (trees, lawns, fences, houses:
+// map/ and actor/).
 // The names are the same in 1.0.0, 1.0.1, 1.0.2 and 1.1.0; the hashes come from the player's own files.
 #include <dirent.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@
 #include "../settings.h"
 #include "recolour.h"
 
-enum { E_HAIR = 1, E_CLOAK, E_BODY, E_SHIELD, E_HEART, E_GRASS, E_LEAVES, E_SAND, E_WATER, E_FENCE, E_WALL, E_HOUSE, E_ROOF, E_DUNE };
+enum { E_HAIR = 1, E_CLOAK, E_BODY, E_HEART, E_GRASS, E_LEAVES, E_SAND, E_WATER, E_FENCE, E_WALL, E_HOUSE, E_ROOF, E_DUNE };
 
 static bool has(const char *t, const char *p) { return strstr(t, p) != NULL; }
 static bool pre(const char *t, const char *p) { return !strncmp(t, p, strlen(p)); }
@@ -23,11 +24,6 @@ static int zelda(int source, const char *t) {
     if (!strcmp(t, "MI_cloak_alb")) return E_CLOAK;
     if (!strcmp(t, "MI_body_alb")) return E_BODY;
     return 0;
-}
-
-static int shield(int source, const char *t) {
-    (void)source;
-    return pre(t, "MI_shieldA_alb") && !has(t, "_mask") ? E_SHIELD : 0;  // (its map and its paste copy)
 }
 
 static int hud(int source, const char *t) {  // the hearts: full / quarter chips, the heart container's pop
@@ -81,7 +77,6 @@ static void sources(void) {
     int n = 0;
     static const char *const zel[] = {"region_common/actor/ZeldaClothes00.bfres", "region_common/actor/Player.bfres"};
     for (int i = 0; i < 2; i++) g_src[n++] = (RecolourSource){zel[i], zelda};
-    g_src[n++] = (RecolourSource){"region_common/actor/PropplayerShield.bfres", shield};
     g_src[n++] = (RecolourSource){"region_common/ui/GameMain.arc", hud};
     char dir[1200];
     snprintf(dir, sizeof dir, "%s/region_common/sharedtexture", g_romfs_dir ? g_romfs_dir : "extracted/romfs");
@@ -137,7 +132,6 @@ static const Typical k_typ[] = {
     [E_HAIR] = {48, 0.5f, 0.45f, 0.05f, 0.38f, 0.5f},   // (her fringe under the hood; the face's skin is paler and redder)
     [E_CLOAK] = {210, 0.8f, 0.55f, 0.12f, 0.2f, 0.5f},
     [E_BODY] = {275, 0.5f, 0.6f, 0.1f, 0.2f, 0.5f},     // (the dress; the arms' skin is ~15: out of the window)
-    [E_SHIELD] = {215, 0.9f, 0.8f, 0.1f, 0.3f, 0.5f},   // (the blue face: the rim and emblem stay)
     [E_HEART] = {0, 1, 1, 0.1f, 0.3f, 0.5f},
     [E_GRASS] = {150, 0.88f, 0.72f, 0.25f, 0.12f, 0.35f},  // (the south's and the desert's are lime, ~70)
     [E_LEAVES] = {125, 0.95f, 0.4f, 0.17f, 0.12f, 0.35f},  // (the hedges' yellow flowers stay out)
@@ -157,7 +151,6 @@ static const CosColour *row(int cls, int *slot) {
     switch (cls) {
     case E_HAIR: *slot = COL_SLOT_HAIR; return &g_settings.hair;
     case E_CLOAK: case E_BODY: *slot = COL_SLOT_TUNIC; return &g_settings.tunic;  // (the Outfit row: larecomp.ini tunic)
-    case E_SHIELD: *slot = COL_SLOT_SHIELD; return &g_settings.shield;
     case E_HEART: *slot = COL_SLOT_HEARTS; return &g_settings.hearts;
     case E_GRASS: *slot = COL_SLOT_GRASS; return &g_settings.grass;
     case E_LEAVES: *slot = COL_SLOT_LEAVES; return &g_settings.leaves;

@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   refills. They work on every supported game version.
 - Save Editor in the in-game menu, in the same place as in LAS Recomp: max hearts, health, rupees and the energy
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
-- Cosmetics in the in-game menu, from LAS Recomp: colors for Zelda's outfit, hair, shield and hearts, and the
+- Cosmetics in the in-game menu, from LAS Recomp: colors for Zelda's outfit, hair and hearts, and the
   overworld's leaves, grass, sand, water, fences, walls and houses. Colors change live, shading kept.
 
 ### Changed
