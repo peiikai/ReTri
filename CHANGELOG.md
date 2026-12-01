@@ -18,18 +18,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   refills. They work on every supported game version.
 - Save Editor in the in-game menu, in the same place as in LAS Recomp: max hearts, health, rupees and the energy
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
-- Mirror mode (Gameplay tab, as in LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
+- Cosmetics in the in-game menu, from LAS Recomp: colors for Zelda's outfit, hair and hearts, and the
+  overworld's leaves, grass, sand, water, fences, walls and houses. Colors change live, shading kept.
+- "Text speed" setting (General tab): Normal (the game's own, default), Fast or Instant message text. Each message
+  still waits for your button press. From LAS Recomp.
+- "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, map and item buttons can sit at the
+  screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default). Phones and tablets now
+  follow it too, with At edges as their default. From LAS Recomp.
+- Mirror mode (Gameplay tab, from LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
   The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
 
 ### Changed
 - Resolution above the window's size (2x-8x) now looks smoother: each window pixel averages all the game pixels it
   covers instead of taking one, so edges and text no longer shimmer. From LAS Recomp.
+- Warp tab: laid out as in LAS Recomp. Places are grouped (Overworld, Towns & houses, Dungeons, Small dungeons,
+  Still World, Challenges) into areas that open like folders, with search, controller navigation and a map of the
+  place under the cursor. The list now holds the game's real arrival points, so warps land where they say.
 
 ### Fixed
 - Start screen: Back (B or Esc) no longer clears the selected row when there is nothing to go back to.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
 - The in-game menu's Warp opens again with a save loaded (it showed "Load a save first.").
+- The in-game menu's close X no longer shows two sets of corner brackets under the mouse.
 - Vulkan, Turnip on Adreno 7xx (Android): fewer black specks along cut-out edges such as grass. From LAS Recomp,
   where it was tested on an Adreno 740; not yet tested in ReTri. `LARECOMP_VK_LATE_DEPTH=0` turns it off.
 - Linux: the game no longer crashes when two threads write to the same tracked page at once (seen with RADV, for

@@ -49,8 +49,9 @@ void plastic_progress(ImDrawList *dl, ImVec2 a, ImVec2 b, float frac, float scal
 // the same as an item at the cursor (size.x <= 0: the width left; size.y <= 0: a frame's height), the overlay text
 // (or none) beside it on the right
 void plastic_progress_bar(float frac, ImVec2 size, const char *overlay, float scale);
-// the round close X at the cursor (size: its diameter); true when clicked
-bool plastic_close_button(float size, float scale);
+// the round close X at the cursor (size: its diameter); true when clicked. lit: drawn as under the cursor (another
+// cursor than ImGui's is on it, as the menu bar's)
+bool plastic_close_button(float size, float scale, bool lit = false);
 // that X in the current window's top right corner, inside the frame; the layout is left as it was
 bool plastic_close_corner(float size, float scale);
 // touch screens: the same X inside the current window (a pane), at its top right

@@ -440,7 +440,11 @@ int texpatch_identify(const NvnTexture *t) {
             return i;
         }
     }
-    if (game_other()) return t->depth > 1 ? -1 : eow_icon_identify(t, total);  // (EoW: its echo and item icons; the rest LA's)
+    if (game_other()) {  // (EoW: its echo and item icons, then its Cosmetics recolours; the rest LA's)
+        if (t->depth > 1) return -1;
+        int ic = eow_icon_identify(t, total);
+        if (ic >= 0) return ic;
+    }
     int rc = recolour_identify(t, total);  // (Cosmetics recolours: identified only, runtime/nvn/recolour.c)
     return rc >= 0 ? TEXPATCH_RECOLOUR_BASE + rc : -1;
 }
