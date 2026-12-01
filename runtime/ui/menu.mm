@@ -65,6 +65,8 @@ bool controls_ui_took_back(void);
 bool rando_tab_took_back(void);  // rando_tab.mm: B went back a step in the right column
 bool save_editor_took_back(void);  // save_editor.mm (the same)
 bool warp_tab_took_back(void);  // warp_tab.mm (the same)
+bool warp_other_tab_close_pressed(void);  // warp_other_tab.mm: the same two, another game
+bool warp_other_tab_took_back(void);
 #include "../input_bind.h"
 #include "../livesplit.h"
 #include "../paths.h"
@@ -2326,14 +2328,14 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 #if PLAT_TOUCH
             if (page_indent > 0) ImGui::Unindent(page_indent);
             if (page == BAR_RANDO && rando_tab_close_pressed()) back = true;
-            if (page == BAR_WARP && warp_tab_close_pressed()) back = true;
+            if (page == BAR_WARP && (game_other() ? warp_other_tab_close_pressed() : warp_tab_close_pressed())) back = true;
             if (page == BAR_EDITOR && save_editor_close_pressed()) back = true;
             if (g_page_x_pressed) g_page_x_pressed = false, back = true;
 #endif
             // B with nothing focused-deeper goes back to the bar (not the Esc / B that ends typing: typing is from the
             // frame before, so it's still true the frame a field lets go)
             if (!any_popup && !typing && !ui_text_busy() && !controls_ui_took_back() && !rando_tab_took_back() &&
-                !save_editor_took_back() && !warp_tab_took_back() &&
+                !save_editor_took_back() && !(game_other() ? warp_other_tab_took_back() : warp_tab_took_back()) &&
                 ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                 (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                 back = true;

@@ -22,6 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Resolution above the window's size (2x-8x) now looks smoother: each window pixel averages all the game pixels it
   covers instead of taking one, so edges and text no longer shimmer. From LAS Recomp.
+- Warp tab: laid out as in LAS Recomp. Places are grouped (Overworld, Towns & houses, Dungeons, Small dungeons,
+  Still World, Challenges) into areas that open like folders, with search, controller navigation and a map of the
+  place under the cursor. The list now holds the game's real arrival points, so warps land where they say.
 
 ### Fixed
 - Start screen: Back (B or Esc) no longer clears the selected row when there is nothing to go back to.
