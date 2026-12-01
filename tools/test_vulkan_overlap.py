@@ -144,13 +144,13 @@ snap_harness = r'''
 typedef struct { uint64_t addr, size; } Range;
 static struct { Range sbuf[6][16]; } st;
 static uint8_t *heap_mem;
-#define HEAP_MAX (64ull << 20)
+#define HEAP_MAX (128ull << 20)
 #define HEAP_BASE ((uint64_t)(uintptr_t)heap_mem)
 #define LOG(...) fprintf(stderr, __VA_ARGS__)
-static uint64_t heap_size = 16ull << 20;  // (the test ranges below sit under 8 MB; the ring follows at 16 MB)
+static uint64_t heap_size = 40ull << 20;  // (the test ranges below sit under 8 MB, the largest allowed range under 17; the ring follows at 40 MB)
 static uint64_t kernel_heap_size(void) { return heap_size; }
 static unsigned commits;
-static void plat_commit(uint64_t addr, uint64_t size) { assert(addr == HEAP_BASE + heap_size && size == (16ull << 20)); commits++; }
+static void plat_commit(uint64_t addr, uint64_t size) { assert(addr == HEAP_BASE + heap_size && size == (64ull << 20)); commits++; }  // (SNAP_RING, defined below)
 // The OS's page write tracking (exec.c pages_cpu_written over plat_written_pages): 4 KB dirty bits the test sets
 // as "the CPU wrote here", reset by a look, and the shared page generations a look stamps
 static int track_off;  // (no tracking: -1)
@@ -594,10 +594,13 @@ int main(int argc, char **argv) {
     assert(snap_storage(H, 2048, true) == H && rs_tab[3].mode == RS_PLACE);
     frame++;
     assert(snap_storage(H, 2048, true) == H);  // (a compute bind, first in the frame: still in place)
-    uint64_t h1 = snap_storage(H, 2048, false);  // the draw, same frame: a copy from now on
-    assert(h1 != H && in_ring(h1) && rs_tab[3].mode == RS_COPY && rs_tab[3].draw_bound);
+    // the draw, same frame: in place like the dispatch before it (a copy now would be the bytes before that dispatch
+    // wrote them, #152), a copy from the next frame on
+    assert(snap_storage(H, 2048, false) == H && rs_tab[3].mode == RS_COPY && rs_tab[3].draw_bound);
+    assert(snap_storage(H, 2048, true) == H);  // (every binder this frame)
     frame++;
-    assert(snap_storage(H, 2048, true) == h1 && snap_storage(H, 2048, false) == h1);
+    uint64_t h1 = snap_storage(H, 2048, true);
+    assert(h1 != H && in_ring(h1) && snap_storage(H, 2048, false) == h1);
     frame += 601;  // unused for 10 s: still not probed again (its copy was released: a new one, still a copy)
     uint64_t h2 = snap_storage(H, 2048, true);
     assert(h2 != H && in_ring(h2) && rs_tab[3].mode == RS_COPY && !memcmp((void *)(uintptr_t)h2, heap_mem + 0x60000, 2048));
@@ -630,7 +633,7 @@ int main(int argc, char **argv) {
     assert(snap_storage(A, SNAP_HALF / 2 + 256, true) == A);
     assert(snap_storage(A + 0x4000, SNAP_HALF / 2, true) != A + 0x4000);  // (the largest allowed: a half holds two, one bound by compute)
     assert(snap_storage(HEAP_BASE - 4096, 2048, true) == HEAP_BASE - 4096);
-    // 8. the halves: 1 MB copies (512 KB ranges and their pristine images) fill half 0; the switch to half 1 needs no wait (never used); a live copy stays where
+    // 8. the halves: copies of SNAP_HALF / 16 ranges (with their pristine images) fill half 0; the switch to half 1 needs no wait (never used); a live copy stays where
     //    it is across the switch (the GPU's writes into it survive); the switch back waits for the submission pending
     //    when half 0 was left and reuses only freed slots, walking past the live copies
     frame++;
@@ -755,6 +758,62 @@ int main(int argc, char **argv) {
     assert(snap_storage(V2, 256, true) && waited == 22 && rs_tab[xi].addr == V2);  // (queued: waited for, then evicted)
     assert(waited == 22 && rs_tab[xi].addr == V2);  // (queued: waited for, then evicted)
     assert(x[40] == 7 && x[60] == 5 && x[50] == 4 && x[0] == 1);
+    // 8g. the ring has no room (#152: the castle's copies filled it): a remake goes into the entry's old copy, so the
+    // frame's later binders take the same storage - once the GPU is done with it (its last bind's submission, waited
+    // for if queued), the CPU's changes merged in and the GPU's kept; still being recorded: the old copy as it is.
+    // No copy at all: in place, for every binder this frame
+    completed = issued = 30, pending = 31;
+    frame++;
+    uint64_t Y = HEAP_BASE + (6ull << 20) + 65536 + 16384;
+    uint8_t *y = heap_mem + (Y - HEAP_BASE);
+    memset(y, 3, 2048);
+    uint64_t y0 = snap_storage(Y, 2048, true);  // (the probe's copy)
+    int yi = -1;
+    for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == Y) yi = i;
+    assert(yi >= 0 && y0 != Y && rs_tab[yi].mode == RS_PROBE);
+    frame++;
+    y[0] = 9;
+    uint64_t y1 = snap_storage(Y, 2048, true);  // (the CPU wrote it: a copy)
+    assert(y1 != Y && rs_tab[yi].mode == RS_COPY && rs_tab[yi].pristine);
+    ((uint8_t *)(uintptr_t)y1)[40] = 7;  // the GPU alone: byte 40
+    y[50] = 4;                           // the CPU alone: byte 50
+    int other = snap_half ^ 1;
+    uint64_t other_seq = snap_half_seq[other], off = snap_off;
+    snap_off = SNAP_HALF, snap_half_seq[other] = 99;  // (this half full, the other one's submission not recorded yet)
+    rs_tab[yi].seq = 30, completed = 29, issued = 30, pending = 31, waited = 0;
+    frame++;
+    assert(snap_storage(Y, 2048, true) == y1 && waited == 30);  // (its old copy, the GPU done with it)
+    const uint8_t *yc = (const uint8_t *)(uintptr_t)y1, *yp = (const uint8_t *)(uintptr_t)rs_tab[yi].pristine;
+    assert(yc[40] == 7 && yc[50] == 4 && yc[0] == 9 && yp[50] == 4 && yp[40] == 3);
+    assert(snap_storage(Y, 2048, false) == y1);  // (the frame's draw: the same copy)
+    frame++;
+    y[60] = 5;
+    completed = 30, issued = 30, pending = 31, rs_tab[yi].seq = 31, waited = 0;  // (its last bind not submitted yet)
+    assert(snap_storage(Y, 2048, true) == y1 && !waited && yc[60] == 3);  // (the old copy as it is)
+    assert(snap_storage(Y, 2048, false) == y1);
+    frame++;
+    rs_tab[yi].copy = rs_tab[yi].pristine = 0;  // (released)
+    completed = issued = 31, pending = 32;
+    assert(snap_storage(Y, 2048, true) == Y && snap_storage(Y, 2048, false) == Y && snap_storage(Y, 2048, true) == Y);
+    snap_off = off, snap_half_seq[other] = other_seq;
+    frame++;
+    uint64_t y2 = snap_storage(Y, 2048, true);  // (room again: a copy, the CPU's bytes in it)
+    assert(y2 != Y && ((const uint8_t *)(uintptr_t)y2)[60] == 5);
+    // 8h. the first copy of a range a dispatch wrote in place waits for that dispatch's submission (its writes are
+    // the range's data), when it is queued
+    frame++;
+    uint64_t PQ = HEAP_BASE + (6ull << 20) + 65536 + 20480;
+    memset(heap_mem + (PQ - HEAP_BASE), 2, 1024);
+    assert(snap_storage(PQ, 1024, true) != PQ);  // (the probe)
+    frame++;
+    assert(snap_storage(PQ, 1024, true) == PQ);  // (unchanged: in place)
+    int pi = -1;
+    for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == PQ) pi = i;
+    assert(pi >= 0 && rs_tab[pi].mode == RS_PLACE && rs_tab[pi].seq == pending);
+    uint64_t pseq = pending;
+    completed = pseq - 1, issued = pseq, pending = pseq + 1, waited = 0;
+    frame++;
+    assert(snap_storage(PQ, 1024, false) != PQ && waited == pseq);  // (a draw reads it: copied, after the dispatch ran)
     // 9. the game grows its heap into the ring: off, everything in place from then on
     heap_size = snap_base + 4096;
     assert(snap_storage(A, 32640, true) == A && snap_state == 0 && snap_ring_end() == 0);
@@ -764,7 +823,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands
