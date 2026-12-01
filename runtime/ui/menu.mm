@@ -65,6 +65,8 @@ bool controls_ui_took_back(void);
 bool rando_tab_took_back(void);  // rando_tab.mm: B went back a step in the right column
 bool save_editor_took_back(void);  // save_editor.mm (the same)
 bool warp_tab_took_back(void);  // warp_tab.mm (the same)
+bool warp_other_tab_close_pressed(void);  // warp_other_tab.mm: the same two, another game
+bool warp_other_tab_took_back(void);
 #include "../input_bind.h"
 #include "../livesplit.h"
 #include "../paths.h"
@@ -1888,14 +1890,12 @@ static void bar_draw(ImGuiIO &io, float scale) {
         bar_entry(dl, x, y, w, ph, pad, tfs, k == g_bar_cur, hot, L(g_bar_names[k]), scale);
         x += w + gap;
     }
-    // the close X at the right end (the cursor on it: a ring round it)
+    // the close X at the right end (the cursor on it: the X lit, as under the mouse - a ring round it as well drew
+    // the theme's corner brackets twice, one set inside the other, whenever the mouse was on it)
     float bx = ph;
     ImVec2 xp(wp.x + ws.x - in - bx, y);
-    if (g_bar_cur == BAR_CLOSE)
-        plastic_pill(dl, ImVec2(xp.x - 5 * scale, xp.y - 5 * scale), ImVec2(xp.x + bx + 5 * scale, xp.y + bx + 5 * scale),
-                     bx * 0.5f + 5 * scale, pt.tab_sel, 7 * scale, 1.0f, scale, true);
     ImGui::SetCursorScreenPos(xp);
-    if (plastic_close_button(bx, scale)) set_open(false);
+    if (plastic_close_button(bx, scale, g_bar_cur == BAR_CLOSE)) set_open(false);
     if (ImGui::IsItemHovered() && mouse_moved && g_bar_cur != BAR_CLOSE)
         g_bar_cur = BAR_CLOSE, menu_sfx_play(MENU_SFX_CURSOR);
     ImGui::End();
@@ -2328,14 +2328,14 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 #if PLAT_TOUCH
             if (page_indent > 0) ImGui::Unindent(page_indent);
             if (page == BAR_RANDO && rando_tab_close_pressed()) back = true;
-            if (page == BAR_WARP && warp_tab_close_pressed()) back = true;
+            if (page == BAR_WARP && (game_other() ? warp_other_tab_close_pressed() : warp_tab_close_pressed())) back = true;
             if (page == BAR_EDITOR && save_editor_close_pressed()) back = true;
             if (g_page_x_pressed) g_page_x_pressed = false, back = true;
 #endif
             // B with nothing focused-deeper goes back to the bar (not the Esc / B that ends typing: typing is from the
             // frame before, so it's still true the frame a field lets go)
             if (!any_popup && !typing && !ui_text_busy() && !controls_ui_took_back() && !rando_tab_took_back() &&
-                !save_editor_took_back() && !warp_tab_took_back() &&
+                !save_editor_took_back() && !(game_other() ? warp_other_tab_took_back() : warp_tab_took_back()) &&
                 ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                 (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                 back = true;

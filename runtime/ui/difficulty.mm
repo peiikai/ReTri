@@ -90,6 +90,15 @@ extern "C" void general_draw(float scale) {
                                   "Controllers keep working while another window is in front. macOS may ask for Input "
                                   "Monitoring permission."))
         input_apply_background(), settings_save();
+    {   // (LAS issue #817: ultrawide monitors; phones and tablets had it at the edges always, now their default.
+        // runtime/hle/hud_corners.c, and EoW's hud_eow.c)
+        static const char *const pos[] = {LN("Centered"), LN("At edges")};
+        if (g_settings.aspect != ASPECT_UNLOCKED) opt_disable_next(), opt_needs_next("Aspect ratio", "Unlocked");
+        if (opt_choice("HUD", &g_settings.hud_pos, pos, 2, PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,
+                       la ? "Where the hearts, items and rupees sit when the screen isn't 16:9."
+                          : "Where the hearts, map and items sit when the screen isn't 16:9."))
+            settings_save();
+    }
     if (la && opt_toggle("Hide Hero Mode icon", &g_settings.hide_hero_icon, false,
                    "Hides the Hero Mode emblem in the corner of the screen while playing a Hero Mode file."))
         settings_save();
