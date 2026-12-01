@@ -733,13 +733,13 @@ void plastic_progress_bar(float frac, ImVec2 size, const char *overlay, float sc
 }
 
 // the round button's piece and its icon: the X, or (reset) an arrow going round
-static bool round_button(const char *id, float bx, float scale, bool reset) {
+static bool round_button(const char *id, float bx, float scale, bool reset, bool lit = false) {
     const PlasticTheme &t = plastic_theme();
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     bool pressed = ImGui::InvisibleButton(id, ImVec2(bx, bx), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
-    bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
+    bool hot = lit || ImGui::IsItemHovered() || (ImGui::IsItemFocused() && GImGui->NavCursorVisible);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     plastic_pill(dl, p, ImVec2(p.x + bx, p.y + bx), bx * 0.5f, hot ? t.row_sel : t.row, 6 * scale, 1.0f, scale, hot);
     ImU32 col = hot ? t.text_sel : t.text;
@@ -760,7 +760,7 @@ static bool round_button(const char *id, float bx, float scale, bool reset) {
     return pressed;
 }
 
-bool plastic_close_button(float bx, float scale) { return round_button("##close", bx, scale, false); }
+bool plastic_close_button(float bx, float scale, bool lit) { return round_button("##close", bx, scale, false, lit); }
 
 float g_plastic_corner_r;
 float g_plastic_pane_close_cy;
