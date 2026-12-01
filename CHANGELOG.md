@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   refills. They work on every supported game version.
 - Save Editor in the in-game menu, in the same place as in LAS Recomp: max hearts, health, rupees and the energy
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
+- Mirror mode (Gameplay tab, as in LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
+  The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
 
 ### Changed
 - Resolution above the window's size (2x-8x) now looks smoother: each window pixel averages all the game pixels it

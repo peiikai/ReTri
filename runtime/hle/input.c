@@ -975,11 +975,12 @@ static void fill_state(Cpu *c) {
         b = dpad_items_input(b);
     }
     extern bool mirror_input(void);  // mirror mode, the world on screen (runtime/hle/mirror.c): left and right swap
-    bool mirrored = !menu && la && mirror_input();
+    bool mirrored = !menu && mirror_input();
     if (mirrored) {
         lx = -lx;
+        // (EoW: the d-pad's left and right are shortcuts, not walking - they stay; only the stick and d-pad walking flip)
         uint64_t l = (b >> BTN_LEFT) & 1, r = (b >> BTN_RIGHT) & 1;
-        b = (b & ~((1ull << BTN_LEFT) | (1ull << BTN_RIGHT))) | (l << BTN_RIGHT) | (r << BTN_LEFT);
+        if (la) b = (b & ~((1ull << BTN_LEFT) | (1ull << BTN_RIGHT))) | (l << BTN_RIGHT) | (r << BTN_LEFT);
     }
     // d-pad / arrow keys walk (setting) while the stick is at rest. "At rest" has a dead zone: a controller's stick
     // never reads exactly 0 (a DualSense rests at a few hundred), which used to turn the d-pad off altogether.
