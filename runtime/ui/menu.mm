@@ -960,10 +960,10 @@ static void tab_cosmetics_other(void) {
         for (int i = 0; i < (int)(sizeof slots / sizeof *slots); i++) rows[i]->pick = col_random_pick(slots[i], (unsigned)rand());
     if (opt_button("Default all", "Puts everything on this page back to the game's normal look."))
         for (CosColour *c : rows) c->pick = COL_DEFAULT;
-    opt_section("Zelda");
+    opt_section("Colors");  // (LAS's sections and order, without the rows EoW doesn't have)
     opt_colour("Outfit color", &g_settings.tunic, COL_SLOT_TUNIC, "Zelda's cloak and dress.");
-    opt_colour("Hair color", &g_settings.hair, COL_SLOT_HAIR, "Zelda's hair color.");
     opt_colour("Heart color", &g_settings.hearts, COL_SLOT_HEARTS, "The color of the hearts on the HUD.");
+    opt_colour("Hair color", &g_settings.hair, COL_SLOT_HAIR, "Zelda's hair color.");
     opt_section("Overworld");
     opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves.");
     opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.");
