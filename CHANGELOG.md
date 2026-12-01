@@ -18,6 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   refills. They work on every supported game version.
 - Save Editor in the in-game menu, in the same place as in LAS Recomp: max hearts, health, rupees and the energy
   gauge. Changes show at once and are kept when the game saves. Your save folder is backed up first.
+- Controller light (Settings > Controls > Controller, On by default), as in LAS Recomp: on a controller with a light
+  bar (DualSense, DualShock 4), the light shows Zelda's health: green when full, through yellow to red, a slow red
+  pulse at one heart or less, and a white flash when she is hurt.
 
 ### Changed
 - Resolution above the window's size (2x-8x) now looks smoother: each window pixel averages all the game pixels it

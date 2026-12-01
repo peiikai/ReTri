@@ -223,6 +223,7 @@
 {"How strong the vibration is.", "振动的强度。"},
 {"Controller light", "手柄灯光"},
 {"The light bar shows Link's health.", "灯条显示林克的体力。"},
+{"The light bar shows Zelda's health.", "灯条显示塞尔达的体力。"},
 {"Nintendo", "任天堂"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},

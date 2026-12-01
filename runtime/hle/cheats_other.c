@@ -72,6 +72,13 @@ enum { ONCE_HEARTS = 1, ONCE_ENERGY = 2, ONCE_RUPEES = 4 };
 void cheats_other_once(int what) { atomic_fetch_or(&g_once, what); }
 bool cheats_other_ready(void) { return status_r() != 0; }
 uint64_t cheats_other_status(void) { return status_r(); }  // (player_other.h: the Save Editor's too)
+// Zelda's health and its maximum, quarter hearts, or -1: no save in play (controller light: runtime/hle/input.c)
+int cheats_other_health(int *max) {
+    uint64_t r = status_r();
+    if (!r) return -1;
+    *max = I32(r, MAX_HP);
+    return I32(r, HP);
+}
 
 // Game thread, once a frame
 void cheats_other_tick(void) {

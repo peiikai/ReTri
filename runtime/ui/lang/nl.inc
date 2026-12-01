@@ -223,6 +223,7 @@
 {"How strong the vibration is.", "Hoe sterk de controller trilt."},
 {"Controller light", "Controllerlampje"},
 {"The light bar shows Link's health.", "De lichtbalk toont Links hartjes."},
+{"The light bar shows Zelda's health.", "De lichtbalk toont Zelda's hartjes."},
 {"Nintendo", "Nintendo"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},

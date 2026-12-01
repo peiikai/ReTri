@@ -223,6 +223,7 @@
 {"How strong the vibration is.", "震動的強度。"},
 {"Controller light", "控制器燈光"},
 {"The light bar shows Link's health.", "燈條顯示林克的生命。"},
+{"The light bar shows Zelda's health.", "燈條顯示薩爾達的生命。"},
 {"Nintendo", "Nintendo"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},
