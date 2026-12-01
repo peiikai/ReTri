@@ -81,6 +81,11 @@ uint64_t game_romfs_bytes(const GameVersion *v);
 // The file count of version v's RomFS (another game's build too; NULL: LA's). A copy with fewer is incomplete: the
 // game crashes on the first file it misses (issues #24, #104).
 int game_romfs_files(const GameVersion *v);
+// The release ("1.0.0" ...) a romfs folder is from, by one file's size, for another game's build v (NULL: LA, no such
+// file, or a changed one). game_romfs_other_release: that release when it isn't v's own - a romfs of another version
+// than the program, which the game can't play (issue #138) - else NULL.
+const char *game_romfs_release(const GameVersion *v, const char *romfs_dir);
+const char *game_romfs_other_release(const GameVersion *v, const char *romfs_dir);
 // File by file: some copies have files that no version has, or a damaged one, beside the game's (game_addresses/
 // romfs_files.h: hashes of the game's paths and sizes only). Begin with the copy's version (NULL: unknown version, the
 // check does nothing), pass every file found (path relative to romfs, '/' separators) and end it.

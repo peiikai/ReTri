@@ -28,7 +28,7 @@ esac
 DL=build/zig-dl
 mkdir -p "$DL"
 if [ ! -f "$DL/$NAME.$EXT" ]; then  # (a .part file until it's whole: a download cut off partway is fetched again)
-    curl -fL --proto '=https' -o "$DL/$NAME.$EXT.part" "https://ziglang.org/download/$VER/$NAME.$EXT"
+    curl -fL --retry 5 --retry-all-errors --retry-delay 3 --proto '=https' -o "$DL/$NAME.$EXT.part" "https://ziglang.org/download/$VER/$NAME.$EXT"
     mv "$DL/$NAME.$EXT.part" "$DL/$NAME.$EXT"
 fi
 GOT=$( (shasum -a 256 2>/dev/null || sha256sum) < "$DL/$NAME.$EXT" | cut -d' ' -f1)
