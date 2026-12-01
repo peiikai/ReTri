@@ -1,5 +1,6 @@
-// Echoes of Wisdom's HUD on phones and tablets (as runtime/hle/hud_corners.c does LA's): the hearts go to the screen's
-// upper left corner, the mini map from the lower right to the upper right, and the HUD's Y / X item buttons to the
+// Echoes of Wisdom's HUD at the window's edges (General > HUD = At edges, as runtime/hle/hud_corners.c does LA's): the
+// hearts go to the screen's upper left corner, the map and the item buttons to its right edge. Phones and tablets
+// (At edges is their default): the mini map from the lower right to the upper right, and the HUD's Y / X item buttons to the
 // left of the map, in a row with it; the map and the buttons only while the on-screen controls are up (a controller
 // in use: where the game puts them). With "Hide X / Y on the HUD" (touch_hide_xy_hud) they're put out of
 // sight while the on-screen controls (which show the same icons) are up: moved off the screen, not hidden, so the HUD
@@ -127,12 +128,25 @@ bool hud_eow_slot_at(int slot, float *x, float *y) {
 }
 
 void hud_eow_tick(void) {
+    // General > HUD = At edges (the default on phones and tablets), Aspect ratio = Unlocked and a window not 16:9: the
+    // HUD goes to the window's edges, as LA's (hud_corners.c). Phones and tablets: the on-screen controls' layout (the
+    // map and the buttons moved clear of them) applies with either setting.
+    float f = widescreen_factor();
+    bool edges = g_settings.aspect == ASPECT_UNLOCKED && (f > 1.01f || f < 0.99f) && !ENV("LARECOMP_NO_HUD_CORNERS") &&
+                 (g_settings.hud_pos == HUD_EDGES || ENV("LARECOMP_HUD_EDGES"));
+    bool touch = false, hide = false;
 #if PLAT_TOUCH
-    bool on = !ENV("LARECOMP_NO_HUD_CORNERS");
-#else
-    bool on = ENV("LARECOMP_TOUCH_HUD") != 0;  // (test: the touch layout on a computer)
+    touch = touch_visible();
+    hide = g_settings.touch_hide_xy_hud && touch;
 #endif
-    if (!on || g_scanning) return;
+    if (ENV("LARECOMP_TOUCH_HUD")) touch = true;  // (test: the touch layout on a computer)
+    if (ENV("LARECOMP_HIDE_XY_HUD")) hide = atoi(ENV("LARECOMP_HIDE_XY_HUD")) != 0;  // (test: 1 hidden, 0 shown)
+    bool on = edges || touch;
+    static bool moved;  // (moved last frame: once more with no move, so the panes go back to the game's places)
+    if ((!on && !moved) || g_scanning) {
+        if (!moved) hud_corners_set_other(false, 0, 0, 0);
+        return;
+    }
     g_nr = kernel_data_regions(g_ra, g_rs, 256);
     bool missing = false;
     for (int i = 0; i < NPANE; i++) {
@@ -143,7 +157,7 @@ void hud_eow_tick(void) {
     // (a scan every 2 seconds while the hearts, the map or Y are missing; X and Swordfighter Form's buttons may never
     // be there: every 30)
     bool needed = !g_pane[HEARTS] || !g_pane[MAP] || !g_pane[SLOT_Y];
-    if (missing && now >= g_next_scan) {
+    if (on && missing && now >= g_next_scan) {
         g_next_scan = now + (needed ? 120 : 1800);
         g_scanning = true;
         pthread_t t;
@@ -151,11 +165,11 @@ void hud_eow_tick(void) {
         else g_scanning = false;
         return;
     }
-    // where things go, in layout units: the screen's spare height above the 16:9 band (a tablet), its spare width each
-    // side of it (a phone, less the camera cutout)
-    float f = widescreen_factor(), up = 0, l = 0, r = 0;
-    if (f < 0.99f) up = 540 * (1 / f - 1);
-    else if (f > 1.01f) {
+    // where things go, in layout units: the screen's spare height above the 16:9 band (a tablet, a tall window), its
+    // spare width each side of it (a phone or a wide window; less the camera cutout)
+    float up = 0, l = 0, r = 0;
+    if (edges && f < 1) up = 540 * (1 / f - 1);
+    else if (edges) {
         float il = 0, ir = 0;
 #if PLAT_TOUCH
         menu_safe_insets(&il, &ir);
@@ -165,14 +179,8 @@ void hud_eow_tick(void) {
         if (l < 0) l = 0;
         if (r < 0) r = 0;
     }
-    // the map and the buttons move only while the on-screen controls are up (they'd sit under them): with a
-    // controller in use they're back where the game puts them; the hearts stay in the corner
-    bool touch = true, hide = false;
-#if PLAT_TOUCH
-    touch = touch_visible();
-    hide = g_settings.touch_hide_xy_hud && touch;
-#endif
-    if (ENV("LARECOMP_HIDE_XY_HUD")) hide = atoi(ENV("LARECOMP_HIDE_XY_HUD")) != 0;  // (test: 1 hidden, 0 shown)
+    // the map and the buttons go up / left only while the on-screen controls are up (they'd sit under them): with a
+    // controller in use they're where the game puts them, at the right edge with At edges
     // the map: from the lower right to the upper right, its middle level with the buttons' (Y 442, X 458); the buttons
     // stay at the game's height and move left past the map's left edge (the X button's right edge, 866 + 88, to
     // 786 - 150 - 20). Only the hearts go up into a tablet's spare height: the Y button's icon lifted there showed
@@ -189,7 +197,7 @@ void hud_eow_tick(void) {
         }
         float x = g_ax[i], y = g_ay[i] + (i == HEARTS ? up : 0);
         if (i == HEARTS) x -= l;
-        else if (!touch) {}  // (the game's own place)
+        else if (!touch) x += r;  // (the game's own place; At edges: at the right edge)
         else if (i == MAP) x += r, y += map_dy;
         else x += r + slot_dx + (hide ? 4000 : 0);  // (hidden: drawn far off the screen, so its icon still shows on Y)
         set_xy(i, p, x, y);
@@ -198,5 +206,6 @@ void hud_eow_tick(void) {
             g_slot_x[s] = (s ? 866 : 724) + x - g_ax[i], g_slot_y[s] = (s ? 458 : 442) + y - g_ay[i], g_slot_known[s] = true;
         }
     }
+    moved = on;
     hud_corners_set_other(up > 0 || l > 0 || r > 0, l, r, up);
 }
