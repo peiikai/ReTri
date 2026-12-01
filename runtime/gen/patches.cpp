@@ -507,6 +507,18 @@ std::string eow_fps_limit(Module &m, uint64_t a) {
                ": movk w", d, ", #0x3c88, lsl #16 (1/60 s: a slow frame) */");
 }
 
+// (walk speed, runtime/hle/qol.c rt_walk_speed_other) Zelda's move code (1.0.2: main+0x21adf90) loads the top speed of
+// her walk / run from its (acceleration, speed) table by how far the stick is pushed (`ldr s8, [x9]`, x19 her actor);
+// the runtime scales it by the Gameplay tab's walk speed
+std::string eow_walk_speed(Module &m, uint64_t a) {
+    uint32_t w = m.image_word(a);
+    check((w & 0xFFFFFC00) == 0xBD400000, a, w);  // ldr sT, [xN]
+    int t = (int)(w & 31), n = (int)((w >> 5) & 31);
+    return cat("{ extern float rt_walk_speed_other(uint64_t, float); uint32_t w_ = LD32(c->x[", n, "]); float m_; ",
+               "memcpy(&m_, &w_, 4); m_ = rt_walk_speed_other(c->x[19], m_); c->v[", t, "] = 0; memcpy(&c->v[", t, "], &m_, 4); }",
+               "  /* ", ax(a), ": ldr s", t, ", [x", n, "] (Zelda's walk speed) */");
+}
+
 // (widescreen, runtime/hle/widescreen.c rt_aspect_other) the code builds 16:9 (0x3fe38e39) as
 // `movz wD, #0x8e39; movk wD, #0x3fe3, lsl #16`: the movk gets the runtime's aspect instead
 std::string eow_aspect(Module &m, uint64_t a) {
@@ -724,6 +736,7 @@ void build_other_patches(const std::string &game, const AddressTable *t, Module 
         P[T("FPS_LIMIT_30_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_60_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_FLAG_SITE")] = eow_fps_limit;
+        P[T("WALK_SPEED_SITE")] = eow_walk_speed;
         eow_font_box_skip = T("FONT_BOX_GLYPH_SKIP");
         P[T("FONT_BOX_GLYPH_SITE")] = eow_font_box_glyph;
         P[T("TEXT_SNAP_SITE")] = eow_text_snap;

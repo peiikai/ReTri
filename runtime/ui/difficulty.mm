@@ -147,13 +147,6 @@ extern "C" void general_draw(float scale) {
 // Plain levers, each at the game's own value by default (Default, off), as option rows (option_rows.h).
 extern "C" void difficulty_draw(float scale) {
     opt_begin("##gameplay", scale);
-    if (game_other()) {  // (EoW: only the rows that work there, in LAS's order - the others read LA's state)
-        opt_section("General");  // (LAS: Language, Hookshot anything, No Guardian Acorns, Mirror mode, Walk speed)
-        if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false, "Mirrors the game world."))
-            settings_save();
-        opt_end();
-        return;
-    }
     opt_section("Gameplay");
     {
         // (the multiplier itself, user 2026-11-12: it was Brisk / Running / Sprinting / Zoomies)
@@ -163,7 +156,9 @@ extern "C" void difficulty_draw(float scale) {
         int wi = 0;  // (the closest step to the setting)
         for (int i = 0; i < N; i++)
             if (fabsf(mult[i] - g_settings.walk_speed) < fabsf(mult[wi] - g_settings.walk_speed)) wi = i;
-        if (opt_choice("Walk speed", &wi, names, N, 0, "How fast Link walks. Doesn't change the Pegasus Boots or swimming.")) {
+        if (opt_choice("Walk speed", &wi, names, N, 0,
+                       !game_other() ? "How fast Link walks. Doesn't change the Pegasus Boots or swimming."
+                                     : "How fast Zelda walks.")) {  // (Echoes of Wisdom: qol.c rt_walk_speed_other)
             g_settings.walk_speed = mult[wi];
             settings_save();
         }
@@ -177,6 +172,7 @@ extern "C" void difficulty_draw(float scale) {
     if (opt_toggle("Mirror mode", &g_settings.mirror_mode, false,
                    "Mirrors the game world."))
         settings_save();
+    if (game_other()) { opt_end(); return; }  // (another game: the rows below are LA's own features)
     if (opt_toggle("Hookshot anything", &g_settings.cheat_hookshot, false,
                           "The Hookshot latches onto any wall or object, not just Hookshot targets."))
         settings_save();

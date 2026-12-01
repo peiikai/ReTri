@@ -629,6 +629,18 @@ def main():
                         f'  /* {a:#x}: movk w{d}, #0x3c88, lsl #16 (1/60 s: a slow frame) */')
             for a in (T['FPS_LIMIT_30_SITE'], T['FPS_LIMIT_60_SITE'], T['FPS_LIMIT_FLAG_SITE']):
                 PATCHES[a] = _eow_fps_limit
+            # (walk speed, runtime/hle/qol.c rt_walk_speed_other) Zelda's move code (1.0.2: main+0x21adf90) loads the
+            # top speed of her walk / run from its (acceleration, speed) table by how far the stick is pushed
+            # (`ldr s8, [x9]`, x19 her actor); the runtime scales it by the Gameplay tab's walk speed
+            def _eow_walk_speed(gen, a):
+                w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+                assert (w & 0xFFFFFC00) == 0xBD400000, hex(w)  # ldr sT, [xN]
+                t, n = w & 31, (w >> 5) & 31
+                return ('{ extern float rt_walk_speed_other(uint64_t, float); '
+                        f'uint32_t w_ = LD32(c->x[{n}]); float m_; memcpy(&m_, &w_, 4); m_ = rt_walk_speed_other(c->x[19], m_); '
+                        f'c->v[{t}] = 0; memcpy(&c->v[{t}], &m_, 4); }}'
+                        f'  /* {a:#x}: ldr s{t}, [x{n}] (Zelda\'s walk speed) */')
+            PATCHES[T['WALK_SPEED_SITE']] = _eow_walk_speed
             # (font, as LA's FONT_BOX_GLYPH_SITE, LAS #45) setting up a font (1.0.2: main+0x8ac1c), the game looks up
             # the glyph of "□" (U+25A1, its box for a missing character) and marks it (`ldrb w8, [x0, #0x38]` after the
             # lookup) without checking for none; its second lookup in the same function does check. A font the game
