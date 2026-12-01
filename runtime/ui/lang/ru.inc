@@ -2164,3 +2164,8 @@
 {"This seed picked your look. Commit to it!", "Этот сид выбрал вам внешний вид. Смиритесь!"},
 {"shared", "общий"},
 {"Marin is an item in the pool, and the desert is blocked without her.", "Марин — предмет в общем пуле, без нее путь в пустыню закрыт."},
+{"HUD", "HUD"},
+{"Centered", "По центру"},
+{"At edges", "По краям"},
+{"Where the hearts, items and rupees sit when the screen isn't 16:9.", "Где показаны сердца, предметы и рупии, если экран не 16:9."},
+{"Where the hearts, map and items sit when the screen isn't 16:9.", "Где показаны сердца, карта и предметы, если экран не 16:9."},
