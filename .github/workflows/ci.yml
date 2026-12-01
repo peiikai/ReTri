@@ -85,7 +85,7 @@ jobs:
       - name: SDL3 3.4.16 from source
         if: steps.sdl.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
           echo "7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68  sdl.tar.gz" | sha256sum -c
           tar xf sdl.tar.gz
           cmake -S SDL3-3.4.16 -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
@@ -232,7 +232,7 @@ jobs:
       - name: SDL3 3.4.16 from source
         if: steps.sdl.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
           echo "7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68  sdl.tar.gz" | sha256sum -c
           tar xf sdl.tar.gz
           cmake -S SDL3-3.4.16 -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \

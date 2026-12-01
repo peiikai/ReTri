@@ -226,6 +226,8 @@ int main(int argc, char **argv) {
     maxwell_gmem_mirror = getenv("TT_GMEM_MIRROR") && atoi(getenv("TT_GMEM_MIRROR")) != 0;
     // TT_LATE_DEPTH=1: fragment shaders that discard write gl_FragDepth (the runtime's default on Turnip, Adreno 7xx)
     maxwell_glsl_late_depth = getenv("TT_LATE_DEPTH") && atoi(getenv("TT_LATE_DEPTH")) != 0;
+    // TT_QUAD_OPS=1: fragment quad xor shuffles as subgroup quad swaps (the runtime's default where the driver has them)
+    maxwell_glsl_quad_ops = getenv("TT_QUAD_OPS") && atoi(getenv("TT_QUAD_OPS")) != 0;
 #ifdef WITH_GLSL
     shaderc_compiler_t comp = shaderc_compiler_initialize();
     shaderc_compile_options_t opt = shaderc_compile_options_initialize();
