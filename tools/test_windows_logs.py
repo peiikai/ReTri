@@ -97,6 +97,10 @@ int main(int argc, char **argv) {
 # latest-run alias can't move while an older run still has its log open (a known gap in the log code).
 build = Path(os.environ.get('LOG_TEST_DIR') or root/'build').resolve()
 build.mkdir(exist_ok=True)
+import ctypes
+fs = ctypes.create_unicode_buffer(32)
+ctypes.windll.kernel32.GetVolumeInformationW(build.anchor, None, 0, None, None, None, fs, 32)
+print(f'Log test folder: {build} ({fs.value or "unknown filesystem"})')
 with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory:
     temporary = Path(directory).resolve()
     assert temporary.is_relative_to(build)
@@ -178,7 +182,20 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
         Path(str(path)+'.done').touch()
         finish(process)
 
+    def listing():  # (printed when a rotation fails: which names exist, which session each holds, the [log] lines)
+        for f in sorted(temporary.iterdir()):
+            if f.suffix not in ('.log', '.tmp'): continue
+            lines = f.read_bytes().splitlines()
+            notes = [l for l in lines if l.startswith(b'[log]')]
+            print(f'{f.name}: {f.stat().st_size} bytes, links {os.stat(f).st_nlink}, first {lines[:1]}, last {lines[-1:]}, {notes}')
+
     def rotation(environment, live_alias):
+        try: rotation_steps(environment, live_alias)
+        except AssertionError:
+            print('rotation failed under', {k: v for k, v in environment.items() if k.startswith('TEST_')}); listing()
+            raise
+
+    def rotation_steps(environment, live_alias):
         live, live_log = held(environment)
         try:
             if live_alias: assert (temporary/'eowrecomp.log').read_bytes() == live_log.read_bytes()

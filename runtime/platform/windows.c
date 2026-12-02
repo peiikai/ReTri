@@ -457,16 +457,19 @@ static void log_tee_start(HANDLE out) {
 #endif
 #define LOG_RENAME_INFO_EX ((FILE_INFO_BY_HANDLE_CLASS)22)
 typedef struct { DWORD flags; HANDLE root; DWORD length; WCHAR name[MAX_PATH]; } LogRenameInfo;
+static DWORD g_alias_err[2];  // (MoveFileEx's and the POSIX rename's errors, for the log)
 static bool replace_alias(const char *from) {
     if (MoveFileExA(from, g_log_latest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    g_alias_err[0] = GetLastError();
     HANDLE file = CreateFileA(from, DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) return false;
+    if (file == INVALID_HANDLE_VALUE) { g_alias_err[1] = GetLastError(); return false; }
     LogRenameInfo info = {.flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS};
     int chars = MultiByteToWideChar(CP_ACP, 0, g_log_latest, -1, info.name, MAX_PATH);
     info.length = chars > 1 ? (DWORD)(chars - 1) * sizeof(WCHAR) : 0;
     bool done = chars > 1 && SetFileInformationByHandle(file, LOG_RENAME_INFO_EX, &info,
                                                         FIELD_OFFSET(LogRenameInfo, name) + (DWORD)chars * sizeof(WCHAR));
+    if (!done) g_alias_err[1] = GetLastError();
     CloseHandle(file);
     return done;
 }
@@ -485,9 +488,15 @@ static void publish_stale_alias(void) {
     char next[MAX_PATH];
     if (snprintf(next, sizeof next, "%seowrecomp-current-%lu.tmp", g_log_dir, (unsigned long)GetCurrentProcessId()) >=
         (int)sizeof next) return;
-    bool done = CopyFileA(g_log_path, next, FALSE) && replace_alias(next);
+    bool copied = CopyFileA(g_log_path, next, FALSE);
+    DWORD copy_err = copied ? 0 : GetLastError();
+    if (copied && replace_alias(next)) { DeleteFileA(next); return; }
     DeleteFileA(next);
-    if (!done && DeleteFileA(g_log_latest)) CopyFileA(g_log_path, g_log_latest, TRUE);
+    bool removed = DeleteFileA(g_log_latest);
+    DWORD remove_err = removed ? 0 : GetLastError();
+    if (removed && CopyFileA(g_log_path, g_log_latest, TRUE)) return;
+    fprintf(stderr, "[log] eowrecomp.log not updated on exit (copy %lu, move %lu, rename %lu, delete %lu, copy %lu)\n",
+            copy_err, g_alias_err[0], g_alias_err[1], remove_err, removed ? GetLastError() : 0);
 }
 
 // NTFS can give the newest session both names, keeping eowrecomp.log current even after a crash. On filesystems
@@ -622,6 +631,9 @@ static void log_to_file_without_console(void) {
         }
         g_alias_stale = !staged || !replace_alias(next);
         if (staged) DeleteFileA(next);
+        if (staged && g_alias_stale)
+            fprintf(stderr, "[log] eowrecomp.log still names an older run (move %lu, rename %lu); copying it on exit\n",
+                    g_alias_err[0], g_alias_err[1]);
         // A relaunched game (plat_exec) publishes this session's log on exit: it needs to know too.
         if (g_alias_stale) _putenv_s("LASRECOMP_LOG_STALE", "1");
         prune_logs(dir);
