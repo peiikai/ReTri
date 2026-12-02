@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Windows: `eowrecomp.log` now always shows the latest run. It could stay on an older one.
+- Remove tilt-shift blur: the top of the screen is now sharp too in places that blur by distance, such as the
+  castle town square, the castle hall and some caves (#190).
 
 ## [0.2.0] - 2026-12-01
 

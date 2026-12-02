@@ -132,24 +132,33 @@ uint64_t rt_actor_create_fn(uint64_t fn, uint32_t type) {
 // switched P <-> X as the setting changes, live. EoW has the same object (renderer +0x600, runtime/gen/patches.cpp),
 // but there the name stays: EoW's cutscenes also draw their depth of field from this block (the possessed-Link fight's
 // opening talk in Suthorn Ruins), and with the block unbound the shader read zeros or another draw's data - the scene
-// black behind the text box, then white. Its in-focus band (object +0x20, a fraction of the screen: 0.3 - 0.55 in
-// play) is set to 100 each frame instead, after the game writes its own: the whole screen in focus, nothing blurred.
+// black behind the text box, then white. Two of its values are set each frame instead, after the game writes its own:
+// - the in-focus band (object +0x20, a fraction of the screen: 0.3 - 0.55 in play) to 100: the whole screen in focus.
+// - the depth of field's falloff (+0x84, 4 - 10 in play) to 1e9: the uniform's blur per unit of depth (+0x44) is
+//   1 / that, worked out each frame (1.0.2: main+0x276c43c, 1.1.0: main+0x27bf5e4), so no depth blur. Some places
+//   blur by depth alone, around a focus distance (+0x80): the top of the castle town square and hall, some caves (#190).
+// The game's own values come back when the setting is turned off.
 static uint64_t g_tilt_obj;
 static int g_tilt_applied = -1;  // blur removal as last applied (-1: not yet)
-static float g_tilt_band = -1;  // (EoW) the game's own in-focus band, last seen
-RT_ON_RESET(qol_reset) { g_tilt_obj = 0; g_tilt_applied = -1; g_tilt_band = -1; }  // (reboot: a new post-process)
-
-void rt_tilt_obj(uint64_t obj) { g_tilt_obj = obj; g_tilt_applied = -1; g_tilt_band = -1; }
-
 #define TILT_BAND_OFF 0x20  // (EoW) the in-focus band
 #define TILT_BAND_ALL 100.0f
+#define TILT_FALLOFF_OFF 0x84  // (EoW) the depth of field's falloff
+#define TILT_FALLOFF_ALL 1e9f
+static const struct { uint32_t off; float all; } k_tilt[] = {{TILT_BAND_OFF, TILT_BAND_ALL}, {TILT_FALLOFF_OFF, TILT_FALLOFF_ALL}};
+static float g_tilt_game[2] = {-1, -1};  // (EoW) the game's own values, last seen
+RT_ON_RESET(qol_reset) { g_tilt_obj = 0; g_tilt_applied = -1; g_tilt_game[0] = g_tilt_game[1] = -1; }  // (reboot: a new post-process)
+
+void rt_tilt_obj(uint64_t obj) { g_tilt_obj = obj; g_tilt_applied = -1; g_tilt_game[0] = g_tilt_game[1] = -1; }
+
 static bool apply_tilt(int removed) {  // false: not set up yet (or not the name we know)
     if (game_other()) {
         if (!g_tilt_obj) return false;
-        float *band = (float *)(uintptr_t)(g_tilt_obj + TILT_BAND_OFF);
-        if (*band != TILT_BAND_ALL) g_tilt_band = *band;  // (the game's: a new preset)
-        if (removed) *band = TILT_BAND_ALL;
-        else if (*band == TILT_BAND_ALL && g_tilt_band >= 0) *band = g_tilt_band;
+        for (int i = 0; i < 2; i++) {
+            float *v = (float *)(uintptr_t)(g_tilt_obj + k_tilt[i].off);
+            if (*v != k_tilt[i].all) g_tilt_game[i] = *v;  // (the game's: a new preset)
+            if (removed) *v = k_tilt[i].all;
+            else if (*v == k_tilt[i].all && g_tilt_game[i] >= 0) *v = g_tilt_game[i];
+        }
         return true;
     }
     uint64_t buf = g_tilt_obj ? LD64(g_tilt_obj + 0x50) : 0;
