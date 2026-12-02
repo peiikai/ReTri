@@ -8,7 +8,7 @@ switch or the default for that GPU (`[vk] ...` lines near the start).
 
 The defaults are set in `runtime/nvn/vulkan/exec.c` (`vk_exec_init` and nearby) and `runtime/nvn/vulkan/device.c`.
 
-Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AMD.
+Vendor IDs: 0x13B5 Arm (Mali), 0x5143 Qualcomm (Adreno), 0x8086 Intel, 0x1002 AMD, 0x10DE NVIDIA.
 
 These defaults came from LAS Recomp: the numbers in the Added column are its pull requests and issues, and the
 timings in Tested on were measured in Link's Awakening. Re-check a default on EoW before relying on its numbers.
@@ -16,6 +16,7 @@ timings in Tested on were measured in Link's Awakening. Re-check a default on Eo
 | Default | Where it's on | Tested on | Added | Switch |
 |---|---|---|---|---|
 | Structured shaders (static branch stacks, no jump loop) | Mali, Adreno | PanVK (RK3588), Turnip | #562 | `LARECOMP_VK_STRUCTURE` |
+| Predicated forward skips as an `if` instead of a jump-loop pc assignment | NVIDIA | RTX 5070 Ti, driver 621.40 (32.0.16.2140): the Gerudo boss's spinning attack lost the device with an invalid instruction pointer | | `LARECOMP_VK_BRA_IF` |
 | c1 inlined, hot constant buffer words as push constants | Mali, Adreno | PanVK; Turnip (Adreno 643) | #563, #579 | `LARECOMP_VK_PUSH_CB`, `LARECOMP_VK_INLINE_C1` |
 | Fragment quad shuffles through derivatives (no subgroup operations in fragment shaders) | drivers that list subgroups for compute only (Turnip on Adreno 6xx) | Turnip 26.0 / 26.2, Adreno 650 (Retroid Pocket 5): a GPU hang in Marin and Tarin's house without it | | `LARECOMP_VK_QUAD_DERIV` |
 | Fragment quad shuffles as subgroup quad swaps (helper invocations take part; general shuffles don't promise that). Other fragment shuffles are the lane's own value (the materials' warp-wide light mask) | drivers with quad operations in fragment shaders | RADV, Mesa 26.3.1, RX 9070 XT: white dots along triangle edges after the Ganondorf fight without both (quad swaps alone left them) | #147 | `LARECOMP_VK_QUAD_OPS` |
