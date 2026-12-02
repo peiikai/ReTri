@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Less stutter the first time some places and effects show: 78 more shader variants from players' logs are
+- Less stutter the first time some places and effects show: 80 more shader variants from players' logs are
   built on the start screen.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
