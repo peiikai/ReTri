@@ -66,7 +66,7 @@ jobs:
           fetch-depth: 0  # (tools/test_update_paths.py builds every released tag's update check)
       - name: Packages (docs/linux.md)
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
@@ -216,7 +216,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Packages (docs/linux.md)
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
           sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
