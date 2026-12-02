@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Windows: `eowrecomp.log` now always shows the latest run. It could stay on an older one.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
