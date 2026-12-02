@@ -269,9 +269,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.sha }}
+      # MSYS2 on C: (NTFS). Some runners put D: on ReFS, where the hard-linked clang.exe sees itself as clang++.exe
+      # and builds .c files as C++. C:\msys64 already exists on the image, hence its own folder.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p binutils:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -329,6 +332,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl tar xz diffutils zip unzip
           pacboy: clang:p lld:p sdl3:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p vulkan-memory-allocator:p
@@ -413,7 +417,7 @@ jobs:
           tools/nightly_publish.sh build/dist/*-linux-${{ matrix.name }}.tar.gz linux-${{ matrix.name }}.tar.gz -
 
   # Signed with the published APKs' key (docs/android.md: repository secrets ANDROID_KEYSTORE_B64 and
-  # ANDROID_KEYSTORE_PASSWORD, alias lasrecomp), so each nightly installs over the last. Without the secrets the APK
+  # ANDROID_KEYSTORE_PASSWORD, alias retri), so each nightly installs over the last. Without the secrets the APK
   # is built and checked but not put up (an unsigned APK doesn't install).
   android:
     needs: plan

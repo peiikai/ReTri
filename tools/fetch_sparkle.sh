@@ -12,7 +12,7 @@ OUT=build/sparkle
 mkdir -p "$DL"
 TAR="$DL/Sparkle-$VER.tar.xz"
 if [ ! -f "$TAR" ]; then  # (a .part file until it's whole)
-    curl -fsSL --proto '=https' -o "$TAR.part" "https://github.com/sparkle-project/Sparkle/releases/download/$VER/Sparkle-$VER.tar.xz"
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --proto '=https' -o "$TAR.part" "https://github.com/sparkle-project/Sparkle/releases/download/$VER/Sparkle-$VER.tar.xz"
     mv "$TAR.part" "$TAR"
 fi
 GOT=$(shasum -a 256 < "$TAR" | cut -d' ' -f1)

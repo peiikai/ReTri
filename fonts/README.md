@@ -4,7 +4,8 @@ The game draws its text with the Switch's built-in system font, which isn't part
 Without it, ReTri uses a system font on macOS and Windows 11 (Hiragino Sans, Yu Gothic, Arial). On Linux and
 Windows 10 (whose Yu Gothic the game can't use) it uses the bundled BIZ UDPGothic (Morisawa's free font from the same universal-design gothic family as the Switch's UD Shin Go,
 `third_party/fonts/BIZUDPGothic`), then DejaVu Sans. BIZ UDPGothic, and on Linux any substitute, is given the Switch
-font's vertical metrics, so its text comes out the same size as on the console.
+font's vertical metrics, so its text comes out the same size as on the console. Traditional Chinese text there uses
+the bundled Noto Sans TC (`third_party/fonts/NotoSansTC`), since few Linux systems have a TrueType font for it.
 
 For the exact look, put your own copies of the system fonts here:
 

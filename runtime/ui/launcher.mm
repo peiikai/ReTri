@@ -119,17 +119,17 @@ static void save_png(id<MTLTexture> tex, const char *path) {
 // test build (a pre-release for a few players to try a fix) is test-<name>: the start screen says "Test build <name>",
 // and it previews LARECOMP_TEST_OF - the update check offers that release (or a later one) as soon as it's out, so its
 // players move to it.
-#define LARECOMP_VERSION "v0.1.2"
-#define LARECOMP_TEST_OF "v0.1.2"
+#define LARECOMP_VERSION "v0.2.0"
+#define LARECOMP_TEST_OF "v0.2.0"
 // Experimental builds (the retired experimental.yml set these; Experimental moved to nightly): the build's time (YYYYMMDDHHMM, UTC; 0: not an
 // experimental build). They only look for a newer experimental build of their own platform, never a normal release.
 #define LARECOMP_EXPERIMENTAL_STAMP 0LL
 // Nightly builds (a nightly build sets this): the build's time (YYYYMMDDHHMM, UTC; 0: not a nightly).
 // They only look for a newer nightly build of their own platform, never a release or an experimental build.
 #define LARECOMP_NIGHTLY_STAMP 0LL
-// Update in the update dialog (runtime/update.h; macOS: Sparkle): nightlies have it; release builds only once this
-// is 1, after it has worked on nightlies for a while on every platform. Until then they offer Download only.
-#define LARECOMP_UPDATE_RELEASES 0
+// Update in the update dialog (runtime/update.h; macOS: Sparkle): nightlies and release builds have it (0: releases
+// offer Download only). Test builds and phones never do.
+#define LARECOMP_UPDATE_RELEASES 1
 // An experimental platform that joins the normal releases: from this release on, its experimental builds offer it
 // (and any later one) ahead of a newer experimental build. Android ships in Beta 6.
 #ifdef __ANDROID__
@@ -324,6 +324,7 @@ static int count_files(const std::string &dir, int depth = 0, uint64_t *bytes = 
 static int g_romfs_count = -1;
 static uint64_t g_romfs_bytes, g_romfs_want;  // (want: this version's total, 0 unknown)
 static int g_romfs_missing;  // the game's files not there by name and size (a renamed or moved file: same count)
+static std::string g_romfs_other, g_exefs_release;  // a romfs of another release than the program: both ("": none)
 static std::atomic<bool> g_build_cache_changed{true};
 static std::atomic<int> g_files_changes{0};  // (the version label on the start screen is read again)
 static void game_files_changed(void) { g_romfs_count = -1; g_build_cache_changed = true; ++g_files_changes; }
@@ -345,6 +346,16 @@ static const char *const MISSING_FMT = LN("The romfs folder only has %d of the g
 static const char *const INCOMPLETE_HINT = LN("Some of the game's files are missing. The romfs must be the full game's, "
                                               "extracted with the update applied for 1.0.1 and later. Extract it again, "
                                               "then choose that folder and set it up again.");
+// (issue #138: 1.0.0's exefs with 1.1.0's romfs crashed at the prison; the hint has both releases put in)
+static const char *const MIXED = LN("Game files of two versions");
+static const char *const MIXED_HINT = LN("The exefs folder is version %s, the romfs folder is version %s. Both must be "
+                                         "from the same version. Extract them again, then choose that folder and set "
+                                         "it up again.");
+static std::string mixed_hint(const std::string &exefs_release, const std::string &romfs_release) {
+    char b[400];
+    snprintf(b, sizeof b, L(MIXED_HINT), exefs_release.c_str(), romfs_release.c_str());
+    return b;
+}
 static std::string incomplete(int have) {
     char b[96];
     snprintf(b, sizeof b, INCOMPLETE_FMT, have, g_want_files.load());
@@ -433,8 +444,15 @@ static std::string check_copied_files(const std::string &root) {
         if (g_romfs_count >= want && g_romfs_want && g_romfs_bytes != g_romfs_want)
             fprintf(stderr, "[launcher] romfs: %llu bytes in %d files, this version's are %llu: damaged or changed "
                     "game files\n", (unsigned long long)g_romfs_bytes, g_romfs_count, (unsigned long long)g_romfs_want);
+        const char *r = game_romfs_other_release(other, (root + "/romfs").c_str());
+        g_romfs_other = r ? r : "";
+        g_exefs_release = r ? game_other_release_of(other) : "";
+        if (r)
+            fprintf(stderr, "[launcher] game files: the exefs is version %s, the romfs version %s: refused\n",
+                    g_exefs_release.c_str(), r);
     }
     if (g_romfs_count < want) return incomplete(g_romfs_count);
+    if (!g_romfs_other.empty()) return MIXED;
     return "";
 }
 
@@ -487,6 +505,11 @@ static std::string check_game_files(const std::string &root) {
 static const char *status_hint(const std::string &why) {
     if (why.rfind("Game files incomplete", 0) == 0)
         return L(INCOMPLETE_HINT);
+    if (why == MIXED) {
+        static std::string h;
+        h = mixed_hint(g_exefs_release, g_romfs_other);
+        return h.c_str();
+    }
     if (why == "Wrong version of the game") {
         static std::string h;
         h = shown(version_hint(g_root + "/exefs"));
@@ -550,6 +573,17 @@ static void set_failure(int k, int have = -1, const char *reason = NULL) {
         return;
     }
     set_job(head[k], true, reason ? std::string(reason) + " " + hint[k] : hint[k]);
+}
+
+// An exefs and a romfs of two releases (#138): the failure set, true
+static bool refuse_mixed(const std::string &exefs, const std::string &romfs) {
+    const GameVersion *v = game_other_of_main((exefs + "/main").c_str());
+    const char *r = game_romfs_other_release(v, romfs.c_str());
+    if (!r) return false;
+    fprintf(stderr, "[launcher] game files: the exefs is version %s, the romfs version %s: refused\n",
+            game_other_release_of(v), r);
+    set_job(MIXED, true, mixed_hint(game_other_release_of(v), r));
+    return true;
 }
 
 // exefs: the folder with main and main.npdm; romfs: the folder with region_common (runtime/romfs_build.h: the
@@ -684,6 +718,7 @@ static void *extract_thread(void *) {
         if (r) { set_failure(r == 1 ? FAIL_NOT_FOUND : r == 2 ? FAIL_UNUSABLE : FAIL_COPY); goto done; }
         if (!build_id_ok(g_root + "/exefs")) { set_version_failure(g_root + "/exefs"); goto done; }
         if (int have = count_files(g_root + "/romfs"); have < want_files(g_root + "/exefs")) { set_failure(FAIL_MISSING, have); goto done; }
+        if (refuse_mixed(g_root + "/exefs", g_root + "/romfs")) goto done;
         g_phase_base = g_total, g_done = (unsigned long long)g_total;
         pthread_mutex_lock(&g_lock);
         g_src.clear();
@@ -711,6 +746,7 @@ static void *extract_thread(void *) {
         set_failure(FAIL_MISSING, have);
         goto done;
     }
+    if (refuse_mixed(exefs, romfs)) goto done;  // (refused before copying, as above)
     {
         // (the picked folder can't be ReTri's own copy: setting up again deletes that first)
         char a[4096], b[4096];
@@ -1231,13 +1267,13 @@ static void notice_popup(float s) {
 // ------------------------------------------------------------------ update dialog
 // The start screen's update link opens it: what's new since this build, then Update (this platform updates itself:
 // runtime/update.h; macOS: Sparkle), Download (the release page: always there, also if Update ever fails) and Back.
-// Phones and tablets: no Update. Release builds: no Update until LARECOMP_UPDATE_RELEASES.
+// Phones and tablets: no Update. Release builds: Update while LARECOMP_UPDATE_RELEASES is 1.
 static bool g_update_open;
 static std::string g_update_notes, g_update_title;
 // (the updater's steps, for the translation tables: runtime/update.cpp sets them in English)
 static const char *const UPDATE_STEPS[] = {LN("Checking the update"), LN("Downloading"), LN("Checking the download"),
                                            LN("Unpacking"), LN("Installing")};
-// this build's channel has Update at all: nightlies, and releases once LARECOMP_UPDATE_RELEASES is on (never test builds)
+// this build's channel has Update at all: nightlies, and releases while LARECOMP_UPDATE_RELEASES is on (never test builds)
 static bool update_channel_on(void) {
     if (PLAT_TOUCH) return false;
     if (LARECOMP_NIGHTLY_STAMP != 0) return true;
@@ -3107,6 +3143,9 @@ extern "C" void launcher_run(const char *root) {
             float touch_px = g_touch.frame(io.DeltaTime, [&](float x, float y) { io.AddMousePosEvent(x, y); },
                                            [&](bool down) { io.AddMouseButtonEvent(0, down); });
             ui_nav_repeat(io, ui_text_busy());
+            // B / Esc on the start screen has nothing to go back to: ImGui's cancel at a root window would clear the
+            // nav item, and no row would be selected until the next d-pad press. Other pages keep ImGui's default.
+            io.ConfigNavEscapeClearFocusItem = page != MAIN;
             ImGui::NewFrame();
             g_touch.scroll_apply(touch_px);
             const Page frame_page = page;  // (menu_sfx_frame: B on the main page does nothing)

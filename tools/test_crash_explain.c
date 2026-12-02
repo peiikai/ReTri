@@ -14,7 +14,10 @@ const char *rt_host_fn_name(uint64_t pc, uint64_t *offset) {
     (void)pc, (void)offset;
     return strstr(g_module, "eowgame") ? "game_fn" : NULL;
 }
-const GameVersion *game_version(void) { return NULL; }
+static const GameVersion *g_version;  // NULL: LA's; &eow_v1_0_0: EoW 1.0.0 (the "two versions" case)
+static const GameVersion eow_v1_0_0 = {.key = "v1_0_0"};
+const GameVersion *game_version(void) { return g_version; }
+const char *game_other_release_of(const GameVersion *v) { return v == &eow_v1_0_0 ? "1.0.0" : NULL; }
 uint64_t game_romfs_bytes(const GameVersion *v) { (void)v; return 0; }
 int game_romfs_files(const GameVersion *v) { (void)v; return 3836; }  // (LA's: the counts below)
 
@@ -70,6 +73,31 @@ int main(void) {
     char dialog[1600];
     driver_crash("C:\\Users\\Rigdon\\ReTri\\extracted\\eowgame.dll", dialog, sizeof dialog);
     if (strncmp(dialog, "The game crashed", 16)) fails++, printf("FAIL game code under Rigdon: \"%.40s\"\n", dialog);
+    // 1.0.0's exefs with 1.1.0's romfs (#138): any crash in the game's code is put down to that
+    g_version = &eow_v1_0_0, rt_romfs_other = "1.1.0";
+    driver_crash("C:\\Users\\Rigdon\\ReTri\\extracted\\eowgame.dll", dialog, sizeof dialog);
+    if (strncmp(dialog, "Your game files are of two versions", 35) ||
+        !strstr(dialog, "version 1.0.0, but its romfs is version 1.1.0"))
+        fails++, printf("FAIL two versions: \"%.80s\"\n", dialog);
+    g_version = &eow_v1_0_0, rt_romfs_other = NULL;  // the same program with its own romfs: not blamed
+    driver_crash("C:\\Users\\Rigdon\\ReTri\\extracted\\eowgame.dll", dialog, sizeof dialog);
+    if (strncmp(dialog, "The game crashed", 16)) fails++, printf("FAIL one version: \"%.40s\"\n", dialog);
+    g_version = NULL;
+    // a GPU reset (#169): the driver dialog, not the generic one
+    static const char *const lost[] = {"vkQueuePresentKHR: device lost\n", "vkWaitSemaphores: -4 (device lost)\n",
+                                       "vkQueueSubmit2(g_vk.queue, 1, &si, fence) failed: -4 (exec.c:300)\n"};
+    for (size_t i = 0; i < sizeof lost / sizeof *lost; i++) {
+        g_line[0] = 0, g_pc = 0;
+        rt_fatal_msg("%s", lost[i]);
+        rt_crash_explain(dialog, sizeof dialog, NULL);
+        if (strncmp(dialog, "Your graphics driver stopped responding", 39) || !rt_fatal_is_driver())
+            fails++, printf("FAIL device lost (%s): \"%.40s\"\n", lost[i], dialog);
+    }
+    g_line[0] = 0, g_pc = 0;  // (another VK_CHECK error is not a reset)
+    rt_fatal_msg("vkCreateBuffer(g_vk.dev, &bi, NULL, &b) failed: -2 (exec.c:300)\n");
+    rt_crash_explain(dialog, sizeof dialog, NULL);
+    if (!strncmp(dialog, "Your graphics driver stopped responding", 39))
+        fails++, printf("FAIL out of memory taken for a reset\n");
     printf("%s\n", fails ? "crash explain: FAILED" : "crash explain: all passed");
     return fails != 0;
 }

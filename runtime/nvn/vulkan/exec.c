@@ -27,6 +27,7 @@
 #include "../pace.h"
 #include "../recolour.h"
 #include "../screen_filter.h"
+#include "../present_area.h"
 #include "../shader_prep.h"
 #include "../../settings.h"
 #include "../weather.h"
@@ -1432,6 +1433,13 @@ void vk_exec_init(void) {
     const char *se = getenv("LARECOMP_VK_STRUCTURE");
     LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
         se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
+    // Predicated forward skips as an `if` in the pc state machine (shader.h maxwell_glsl_bra_if) on NVIDIA, where the
+    // RTX 50 driver (621.40) lost the device with an invalid instruction pointer in the Gerudo boss's vertex effect:
+    // the skipped lanes went back through the dispatcher. LARECOMP_VK_BRA_IF=0 / =1 overrides.
+    const char *bi = getenv("LARECOMP_VK_BRA_IF");
+    maxwell_glsl_bra_if = bi ? atoi(bi) != 0 : g_vk.props.vendorID == 0x10DE;  // (NVIDIA)
+    LOG("[vk] predicated forward skips as if %s (%s)\n", maxwell_glsl_bra_if ? "on" : "off",
+        bi ? "LARECOMP_VK_BRA_IF" : "default for this GPU");
     // c1 inlined and the hot constant buffer words as push constants by default on Mali and Adreno. Mesa's PanVK reads
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304
@@ -1450,8 +1458,14 @@ void vk_exec_init(void) {
         bool frag = (sgp.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
         const char *qe = getenv("LARECOMP_VK_QUAD_DERIV");
         maxwell_glsl_quad_deriv = qe ? atoi(qe) != 0 : !frag;
+        // Where the driver has quad operations in fragment shaders they are quad swaps, and other fragment shuffles the
+        // lane's own value (#147: subgroup shuffles left the helper invocations out on RADV / RDNA4). Tested on RADV,
+        // Mesa 26.3.1, RX 9070 XT. LARECOMP_VK_QUAD_OPS=0: subgroup shuffles as before.
+        const char *qo = getenv("LARECOMP_VK_QUAD_OPS");
+        maxwell_glsl_quad_ops = !maxwell_glsl_quad_deriv && (qo ? atoi(qo) != 0 : frag && (sgp.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT));
         LOG("[vk] fragment quad shuffles %s (%s; subgroup stages %#x, operations %#x)\n",
-            maxwell_glsl_quad_deriv ? "through derivatives" : "as subgroup shuffles", qe ? "LARECOMP_VK_QUAD_DERIV" :
+            maxwell_glsl_quad_deriv ? "through derivatives" : maxwell_glsl_quad_ops ? "as quad swaps, others the lane's own value" : "as subgroup shuffles",
+            qe ? "LARECOMP_VK_QUAD_DERIV" : qo ? "LARECOMP_VK_QUAD_OPS" :
             frag ? "the driver has them in fragment shaders" : "the driver has no subgroups in fragment shaders",
             sgp.supportedStages, sgp.supportedOperations);
     }
@@ -1461,6 +1475,16 @@ void vk_exec_init(void) {
         const char *te = getenv("LARECOMP_VK_TINT_BRANCH");
         maxwell_glsl_tint_branch = te ? atoi(te) != 0 : g_vk.props.vendorID == 0x5143 || g_vk.props.vendorID == 0x13B5;
         LOG("[vk] recolour variants %s (%s)\n", maxwell_glsl_tint_branch ? "on" : "off", te ? "LARECOMP_VK_TINT_BRANCH" : "default for this GPU");
+    }
+    {   // late depth for discarding fragment shaders (shader.h maxwell_glsl_late_depth): Turnip on Adreno 7xx. From LAS
+        // Recomp #836 (Retroid Pocket 6, Adreno 740: black specks along alpha-tested grass edges while the camera moved;
+        // the 650 is fine). Not yet tested in EoW on a 7xx. LARECOMP_VK_LATE_DEPTH=0 / 1 overrides.
+        const char *name = strstr(g_vk.props.deviceName, "Adreno (TM) ");
+        int gen = name ? atoi(name + 12) / 100 : 0;
+        const char *le = getenv("LARECOMP_VK_LATE_DEPTH");
+        maxwell_glsl_late_depth = le ? atoi(le) != 0 : g_vk.driver_id == VK_DRIVER_ID_MESA_TURNIP && gen >= 7;
+        LOG("[vk] late depth in discarding shaders %s (%s)\n", maxwell_glsl_late_depth ? "on" : "off",
+            le ? "LARECOMP_VK_LATE_DEPTH" : "default for this GPU");
     }
     // fmin / fmax / saturate as the GPU's min / max / clamp (shader.h maxwell_glsl_fast_minmax) by default on Android,
     // where the fork it comes from measured it on Adreno (Turnip and Qualcomm's driver: the lit pass 1717 -> 1637
@@ -8851,6 +8875,8 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     memcpy(pc, pv, 32);
     pc[1] = (float)g_vk.sc_quarter;
     screen_filter_params(pc + 8);
+    // (the downscale average, present.frag: the game image or SMAA's, both its size; FSR's lands about 1:1)
+    if (!upscaled) present_area_params(pc + 8, pv[6] * b->width, pv[7] * b->height, vw, vh);
     rec_CmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
     fullscreen_vertex_bind(cb);
     rec_CmdDraw(cb, 3, 1, 0, 0);

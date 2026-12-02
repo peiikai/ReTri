@@ -47,6 +47,7 @@ const char *touch_control_name(int i) {
 
 Settings g_settings = {
     .aspect = ASPECT_UNLOCKED,
+    .hud_pos = PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,  // (phones and tablets: as before the setting, clear of the thumbs)
     .dyn_min = 540,
     .fullscreen = false,
     .volume = 1.0f,
@@ -299,6 +300,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "move_360")) g_settings.move_360 = atoi(val) != 0;
     else if (!strcmp(key, "hookshot_8way")) g_settings.hookshot_8way = atoi(val) != 0;
     else if (!strcmp(key, "blur_removal")) g_settings.blur_removal = atoi(val) != 0;
+    else if (!strcmp(key, "hud")) g_settings.hud_pos = !strcmp(val, "edges") ? HUD_EDGES : HUD_CENTERED;
     else if (!strcmp(key, "hide_hero_icon")) g_settings.hide_hero_icon = atoi(val) != 0;
     else if (!strcmp(key, "pause_unfocused")) g_settings.pause_unfocused = atoi(val) != 0;
     else if (!strcmp(key, "remember_window")) g_settings.remember_window = atoi(val) != 0;
@@ -321,6 +323,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "cheat_hearts")) g_settings.cheat_hearts = atoi(val) != 0;
     else if (!strcmp(key, "cheat_ammo")) g_settings.cheat_ammo = atoi(val) != 0;
     else if (!strcmp(key, "cheat_rupees")) g_settings.cheat_rupees = atoi(val) != 0;
+    else if (!strcmp(key, "cheat_energy")) g_settings.cheat_energy = atoi(val) != 0;
     else if (!strcmp(key, "cheat_hookshot")) g_settings.cheat_hookshot = atoi(val) != 0;
     else if (!strcmp(key, "no_buff_drops")) g_settings.no_buff_drops = atoi(val) != 0;
     else if (!strcmp(key, "diff_damage")) g_settings.diff_damage = (float)atof(val);
@@ -553,6 +556,7 @@ void settings_load(void) {
 static void write_settings(FILE *f) {
     fprintf(f, "# ReTri settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "aspect = %s\n", g_settings.aspect == ASPECT_ORIGINAL ? "original" : "unlocked");
+    fprintf(f, "hud = %s\n", g_settings.hud_pos == HUD_EDGES ? "edges" : "centered");
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
     fprintf(f, "volume = %.2f\n", g_settings.volume);
     fprintf(f, "audio_output = %s\n", k_audio_out_keys[g_settings.audio_out == AUDIO_OUT_51]);
@@ -622,6 +626,7 @@ static void write_settings(FILE *f) {
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     fprintf(f, "cheat_hearts = %d\ncheat_ammo = %d\ncheat_rupees = %d\n", g_settings.cheat_hearts, g_settings.cheat_ammo,
             g_settings.cheat_rupees);
+    fprintf(f, "cheat_energy = %d\n", g_settings.cheat_energy);
     fprintf(f, "cheat_hookshot = %d\n", g_settings.cheat_hookshot);
     fprintf(f, "no_buff_drops = %d\n", g_settings.no_buff_drops);
     fprintf(f, "diff_damage = %.2f\ndiff_ohko = %d\ndiff_hero = %d\n", g_settings.diff_damage, g_settings.diff_ohko,

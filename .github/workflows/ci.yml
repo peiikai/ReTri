@@ -85,7 +85,7 @@ jobs:
       - name: SDL3 3.4.16 from source
         if: steps.sdl.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
           echo "7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68  sdl.tar.gz" | sha256sum -c
           tar xf sdl.tar.gz
           cmake -S SDL3-3.4.16 -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
@@ -115,6 +115,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Soft page write tracking (a page armed again while a write waits for it)
+        run: |
+          clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
+          build/test-soft-tracking
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
@@ -228,7 +232,7 @@ jobs:
       - name: SDL3 3.4.16 from source
         if: steps.sdl.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o sdl.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.4.16/SDL3-3.4.16.tar.gz
           echo "7322236cd12090c3eb40b9728be4d49c76f66ad17d04369584d4ecad5cf77c68  sdl.tar.gz" | sha256sum -c
           tar xf sdl.tar.gz
           cmake -S SDL3-3.4.16 -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
@@ -256,6 +260,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_condvar.c -o build/test-condvar
           build/test-condvar
+      - name: Soft page write tracking (a page armed again while a write waits for it)
+        run: |
+          clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
+          build/test-soft-tracking
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
@@ -319,9 +327,12 @@ jobs:
           exit $bad
       # MSYS2 UCRT64 with the packages tools/setup_windows.ps1 installs (minus the debugger / validation layers),
       # binutils for windres (the exe's icon), git for tools/test_translate.sh
+      # MSYS2 on C: (NTFS). Some runners put D: on ReFS, where the hard-linked clang.exe sees itself as clang++.exe
+      # and builds .c files as C++. C:\msys64 already exists on the image, hence its own folder.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -383,6 +394,8 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -mfma -pthread tools/test_simd_rounding.c -o build/test-simd-rounding.exe
@@ -402,6 +415,9 @@ jobs:
         run: TT_GMEM_CHUNK_SHIFT=24 REF=HEAD tools/test_translate.sh 2000 "$(nproc)" glsl
       - name: Shader translator fuzz (GLSL, guest heap in lazy chunks)
         run: TT_GMEM_CHUNK_SHIFT=24 TT_GMEM_LAZY=1 REF=HEAD tools/test_translate.sh 2000 "$(nproc)" glsl
+      # (discarding fragment shaders write gl_FragDepth: the default on Turnip, Adreno 7xx - shader.h maxwell_glsl_late_depth)
+      - name: Shader translator fuzz (GLSL, late depth)
+        run: TT_LATE_DEPTH=1 REF=HEAD tools/test_translate.sh 2000 "$(nproc)" glsl
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
       - name: Game address table tests
@@ -432,6 +448,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl unzip
           pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -489,6 +506,8 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
       - name: iOS game-code build from this desktop

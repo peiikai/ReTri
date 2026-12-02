@@ -29,6 +29,8 @@ Service *service_new(const char *n, ServiceHandler h, void *state) { abort(); }
 void ipc_return_object(IpcResp *r, Service *s) { abort(); }
 int game_in_play(void) { abort(); }
 int cheats_link_health(int *max) { abort(); }
+int cheats_other_health(int *max) { abort(); }  // (EoW: runtime/hle/cheats_other.c)
+const char *game_other(void) { return NULL; }  // (LA: runtime/game_addresses.c)
 int bind_label_family(void) { abort(); }
 void blip_request(void) { abort(); }  // (input.c's F10: runtime/nvn/metal.m)
 int16_t g_bind_pad[BIND_PAD_COUNT], g_bind_key[BIND_KEY_COUNT];  // (A on the bottom button, as by default)
@@ -86,6 +88,17 @@ int main(void) {
     axis(p2, SDL_GAMEPAD_AXIS_LEFTX, 0);
     button(p2, SDL_GAMEPAD_BUTTON_SOUTH, false);
     assert(!(pad_buttons & south()));
+    // a stick resting off centre reads 0, as on the Switch (#134: the right stick's rest kept the camera moved), and
+    // a push just past the dead zone starts from 0
+    axis(p2, SDL_GAMEPAD_AXIS_RIGHTX, 2000);
+    axis(p2, SDL_GAMEPAD_AXIS_RIGHTY, -1500);
+    assert(pad_rx == 0 && pad_ry == 0);
+    axis(p2, SDL_GAMEPAD_AXIS_RIGHTY, 0);
+    axis(p2, SDL_GAMEPAD_AXIS_RIGHTX, 3500);
+    assert(pad_rx > 0 && pad_rx < 400 && pad_ry == 0);
+    axis(p2, SDL_GAMEPAD_AXIS_RIGHTX, -32768);
+    assert(pad_rx == -32767);
+    axis(p2, SDL_GAMEPAD_AXIS_RIGHTX, 0);
 
     // a noisy stick on port 1: drift doesn't take the pad, nor does a full push while port 2 is in use
     axis(p1, SDL_GAMEPAD_AXIS_LEFTX, 9000);
@@ -114,6 +127,6 @@ int main(void) {
     pump();
     assert(input_active_pad() == 0 && !pad_buttons);
     SDL_Quit();
-    puts("PASS: press / stick on port 2 takes the game's pad and holds stay held; drift and in-use guard; unplug fallback");
+    puts("PASS: press / stick on port 2 takes the game's pad and holds stay held; drift and in-use guard; stick dead zone; unplug fallback");
     return 0;
 }

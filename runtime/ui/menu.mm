@@ -48,6 +48,7 @@ bool widescreen_allowed(void);  // (runtime/hle/widescreen.c: the camera widened
 void input_reset(void);
 void save_editor_draw(float scale);  // save_editor.mm
 extern "C" int game_in_play(void);  // hle/warp.c
+extern "C" int warp_other_in_play(void);  // hle/warp_other.c (another game: a level is in play)
 void save_editor_on_open(void);
 void rando_tab_draw(float scale);
 bool warp_tab_draw(float scale);  // warp_tab.mm: true when a warp started
@@ -64,6 +65,8 @@ bool controls_ui_took_back(void);
 bool rando_tab_took_back(void);  // rando_tab.mm: B went back a step in the right column
 bool save_editor_took_back(void);  // save_editor.mm (the same)
 bool warp_tab_took_back(void);  // warp_tab.mm (the same)
+bool warp_other_tab_close_pressed(void);  // warp_other_tab.mm: the same two, another game
+bool warp_other_tab_took_back(void);
 #include "../input_bind.h"
 #include "../livesplit.h"
 #include "../paths.h"
@@ -125,11 +128,21 @@ enum { BAR_SETTINGS, BAR_COSMETICS, BAR_RANDO, BAR_WARP, BAR_EDITOR, BAR_CHEATS,
 static std::atomic<int> g_page{-1};  // the entry whose page is open (-1: the bar alone)
 static int g_bar_cur;  // the bar's cursor (render thread)
 static void page_open(int page);
-// Another game on the engine: the bar without LA's own pages (Cosmetics, Randomizer, Save Editor, Cheats read LA's
-// state) and without Reset (only LA's reboot is known to work - as Quit's Return to Launcher)
+// Another game on the engine: the bar without LA's own pages (Cosmetics, Randomizer read LA's state; Cheats and the
+// Save Editor have their own for EoW: cheats.mm, save_editor.mm) and without Reset (only LA's reboot is known to work
+// - as Quit's Return to Launcher)
 static bool bar_shown(int e) {
     if (e == BAR_RANDO && !RANDO_ON) return false;  // (waiting for the EoW randomizer: runtime/rando.h)
-    return !game_other() || !(e == BAR_COSMETICS || e == BAR_EDITOR || e == BAR_CHEATS || e == BAR_RESET);
+    return !game_other() || e != BAR_RESET;  // (EoW's Cosmetics: its own rows, tab_cosmetics_other)
+}
+extern "C" bool cheats_other_ready(void);  // runtime/hle/cheats_other.c
+extern "C" bool save_editor_ready(void);   // save_editor.mm (a save in play it can edit)
+static bool page_needs_save(int page) {  // (Warp, the Save Editor and Cheats)
+    if (page == BAR_CHEATS && game_other()) return !cheats_other_ready();
+    if (page == BAR_EDITOR) return !save_editor_ready();
+    // (EoW's Warp: its own in-play check - game_in_play is LA's and never true for another game)
+    if (page == BAR_WARP && game_other()) return !warp_other_in_play();
+    return (page == BAR_WARP || page == BAR_CHEATS) && !game_in_play();
 }
 extern "C" void menu_toggle(void) { set_open(!g_open.load()); }  // (the touch controls' menu button)
 static int g_tab = -1000, g_tab_request = -2;  // (-2: no request; -1 is the Prelaunch tab; -1000: the first tab)
@@ -193,7 +206,7 @@ static void page_open(int page) {
     } else menu_tabs_focus(false);  // (a page alone: the first Down goes to its first row)
     // (Warp, the Save Editor and Cheats need a save: before one is loaded, a note over the bar instead of an empty
     // page - on a touch screen the empty Save Editor had no X to leave by)
-    if ((page == BAR_WARP || page == BAR_EDITOR || page == BAR_CHEATS) && !game_in_play()) { g_ask = page; return; }
+    if (page_needs_save(page)) { g_ask = page; return; }
     if (page == BAR_EDITOR) save_editor_on_open();
     if (page == BAR_RESET || page == BAR_QUIT) { g_ask = page; return; }  // (a question over the bar: ask_popup)
     g_page = page;
@@ -934,7 +947,39 @@ extern "C" bool menu_page_head(const char *title, float scale) {
 #endif
 }
 
+// Echoes of Wisdom's Cosmetics (runtime/nvn/recolour_eow.c): LA's rows that have an EoW counterpart, the same
+// larecomp.ini keys (the Outfit row is `tunic`). No Season, Weather, Enemy colors or Screen filter.
+static void tab_cosmetics_other(void) {
+    float cs = ImGui::GetFontSize() / 34;
+    opt_begin("##cosmetics", cs);
+    bool head = menu_page_head("Cosmetics", cs);
+    opt_section("General");
+    static const int slots[] = {COL_SLOT_TUNIC, COL_SLOT_HEARTS, COL_SLOT_HAIR, COL_SLOT_LEAVES, COL_SLOT_GRASS,
+                                COL_SLOT_SAND, COL_SLOT_WATER, COL_SLOT_FENCES, COL_SLOT_WALLS, COL_SLOT_HOUSES};
+    CosColour *rows[] = {&g_settings.tunic, &g_settings.hearts, &g_settings.hair, &g_settings.leaves, &g_settings.grass,
+                         &g_settings.sand, &g_settings.water, &g_settings.fences, &g_settings.walls, &g_settings.houses};
+    if (opt_button("Randomize all", "Picks a random color for everything below."))
+        for (int i = 0; i < (int)(sizeof slots / sizeof *slots); i++) rows[i]->pick = col_random_pick(slots[i], (unsigned)rand());
+    if (opt_button("Default all", "Puts everything on this page back to the game's normal look."))
+        for (CosColour *c : rows) c->pick = COL_DEFAULT;
+    opt_section("Colors");  // (LAS's sections and order, without the rows EoW doesn't have)
+    opt_colour("Outfit color", &g_settings.tunic, COL_SLOT_TUNIC, "Zelda's cloak and dress.");
+    opt_colour("Heart color", &g_settings.hearts, COL_SLOT_HEARTS, "The color of the hearts on the HUD.");
+    opt_colour("Hair color", &g_settings.hair, COL_SLOT_HAIR, "Zelda's hair color.");
+    opt_section("Overworld");
+    opt_colour("Leaves color", &g_settings.leaves, COL_SLOT_LEAVES, "The overworld's tree leaves.");
+    opt_colour("Grass color", &g_settings.grass, COL_SLOT_GRASS, "The overworld's grass.");
+    opt_colour("Sand color", &g_settings.sand, COL_SLOT_SAND, "The beaches, the desert and other sandy ground.");
+    opt_colour("Water color", &g_settings.water, COL_SLOT_WATER, "The sea, rivers and ponds.");
+    opt_colour("Fence color", &g_settings.fences, COL_SLOT_FENCES, "The wooden fences.");
+    opt_colour("Wall color", &g_settings.walls, COL_SLOT_WALLS, "The overworld's cliff walls.");
+    opt_colour("House color", &g_settings.houses, COL_SLOT_HOUSES, "The village houses.");
+    if (head) opt_list_end();
+    opt_end();
+}
+
 static void tab_cosmetics(void) {
+    if (game_other()) { tab_cosmetics_other(); return; }
     float cs = ImGui::GetFontSize() / 34;
     opt_begin("##cosmetics", cs);
     bool head = menu_page_head("Cosmetics", cs);
@@ -1007,8 +1052,9 @@ static void tab_audio(void) {
                "Stereo for speakers and headphones. 5.1 sends the game's surround mix to a 5.1 system.");
     opt_toggle("Movie audio", &g_settings.movie_audio, true,
                "Sound in the opening and ending movies. Changes the next time a movie plays.");
-    opt_toggle("Power-up music", &g_settings.powerup_music, true,
-               "Guardian Acorn and Piece of Power music. Off: keep the area's music. Both items still work.");
+    if (!game_other())  // (LA's Guardian Acorns / Pieces of Power: another game has neither)
+        opt_toggle("Power-up music", &g_settings.powerup_music, true,
+                   "Guardian Acorn and Piece of Power music. Off: keep the area's music. Both items still work.");
     opt_section("Effects");
     opt_toggle("Enable reverb", &g_settings.reverb, true,
                "The game's echo in caves, dungeons and big rooms.");
@@ -1165,7 +1211,7 @@ static void reset_to_vanilla(bool in_game) {
     s.diff_damage = 1.0f, s.diff_ohko = false;
     s.timer = false, s.timer_pos = TIMER_POS_LEFT;
     if (s.livesplit) s.livesplit = false, livesplit_poke();
-    s.cheat_hearts = s.cheat_ammo = s.cheat_rupees = false;
+    s.cheat_hearts = s.cheat_ammo = s.cheat_rupees = s.cheat_energy = false;
     for (CosColour *c : {&s.tunic, &s.hearts, &s.hair, &s.skin, &s.shield, &s.leaves, &s.grass, &s.sand, &s.water,
                          &s.fences, &s.walls, &s.houses})
         c->pick = COL_DEFAULT;
@@ -1510,8 +1556,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
     else
         for (int i : order)
-            if (!game_other() || i != 6)  // (another game: no Gameplay - LA's own features)
-                tabs[ntabs++] = {names[i], i, in_game || i != 5};
+            tabs[ntabs++] = {names[i], i, in_game || i != 5};  // (another game: Gameplay has walk speed, mirror mode and Difficulty)
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;
@@ -1685,7 +1730,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 0: tab_display(); break;
         case 1: tab_audio(); break;
         case 2:
-            if (game_in_play()) save_editor_draw(scale);
+            if (save_editor_ready()) save_editor_draw(scale);
             else ImGui::TextDisabled("%s", L("Load a save to edit it."));
             break;
         case 3: rando_tab_draw(scale); break;
@@ -1877,14 +1922,12 @@ static void bar_draw(ImGuiIO &io, float scale) {
         bar_entry(dl, x, y, w, ph, pad, tfs, k == g_bar_cur, hot, L(g_bar_names[k]), scale);
         x += w + gap;
     }
-    // the close X at the right end (the cursor on it: a ring round it)
+    // the close X at the right end (the cursor on it: the X lit, as under the mouse - a ring round it as well drew
+    // the theme's corner brackets twice, one set inside the other, whenever the mouse was on it)
     float bx = ph;
     ImVec2 xp(wp.x + ws.x - in - bx, y);
-    if (g_bar_cur == BAR_CLOSE)
-        plastic_pill(dl, ImVec2(xp.x - 5 * scale, xp.y - 5 * scale), ImVec2(xp.x + bx + 5 * scale, xp.y + bx + 5 * scale),
-                     bx * 0.5f + 5 * scale, pt.tab_sel, 7 * scale, 1.0f, scale, true);
     ImGui::SetCursorScreenPos(xp);
-    if (plastic_close_button(bx, scale)) set_open(false);
+    if (plastic_close_button(bx, scale, g_bar_cur == BAR_CLOSE)) set_open(false);
     if (ImGui::IsItemHovered() && mouse_moved && g_bar_cur != BAR_CLOSE)
         g_bar_cur = BAR_CLOSE, menu_sfx_play(MENU_SFX_CURSOR);
     ImGui::End();
@@ -2317,14 +2360,14 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 #if PLAT_TOUCH
             if (page_indent > 0) ImGui::Unindent(page_indent);
             if (page == BAR_RANDO && rando_tab_close_pressed()) back = true;
-            if (page == BAR_WARP && warp_tab_close_pressed()) back = true;
+            if (page == BAR_WARP && (game_other() ? warp_other_tab_close_pressed() : warp_tab_close_pressed())) back = true;
             if (page == BAR_EDITOR && save_editor_close_pressed()) back = true;
             if (g_page_x_pressed) g_page_x_pressed = false, back = true;
 #endif
             // B with nothing focused-deeper goes back to the bar (not the Esc / B that ends typing: typing is from the
             // frame before, so it's still true the frame a field lets go)
             if (!any_popup && !typing && !ui_text_busy() && !controls_ui_took_back() && !rando_tab_took_back() &&
-                !save_editor_took_back() && !warp_tab_took_back() &&
+                !save_editor_took_back() && !(game_other() ? warp_other_tab_took_back() : warp_tab_took_back()) &&
                 ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                 (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
                 back = true;

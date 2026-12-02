@@ -222,8 +222,14 @@ int main(int argc, char **argv) {
     maxwell_gmem_fs_miss = maxwell_gmem_lazy && getenv("TT_GMEM_FS_MISS") && atoi(getenv("TT_GMEM_FS_MISS")) != 0;
     // TT_STACK_ARRAYS=1: the branch stacks as arrays (the runtime's default off Intel), else variables
     maxwell_glsl_stack_vars = !(getenv("TT_STACK_ARRAYS") && atoi(getenv("TT_STACK_ARRAYS")) != 0);
+    // TT_BRA_IF=0: predicated forward skips back through the pc dispatcher (the runtime turns the if on for NVIDIA)
+    maxwell_glsl_bra_if = !(getenv("TT_BRA_IF") && atoi(getenv("TT_BRA_IF")) == 0);
     // TT_GMEM_MIRROR=1: every stage through the address table, no heap behind it (no host import: exec.c gmir_)
     maxwell_gmem_mirror = getenv("TT_GMEM_MIRROR") && atoi(getenv("TT_GMEM_MIRROR")) != 0;
+    // TT_LATE_DEPTH=1: fragment shaders that discard write gl_FragDepth (the runtime's default on Turnip, Adreno 7xx)
+    maxwell_glsl_late_depth = getenv("TT_LATE_DEPTH") && atoi(getenv("TT_LATE_DEPTH")) != 0;
+    // TT_QUAD_OPS=1: fragment quad xor shuffles as subgroup quad swaps (the runtime's default where the driver has them)
+    maxwell_glsl_quad_ops = getenv("TT_QUAD_OPS") && atoi(getenv("TT_QUAD_OPS")) != 0;
 #ifdef WITH_GLSL
     shaderc_compiler_t comp = shaderc_compiler_initialize();
     shaderc_compile_options_t opt = shaderc_compile_options_initialize();

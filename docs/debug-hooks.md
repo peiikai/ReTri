@@ -81,6 +81,7 @@ eowrecomp --play --data-dir ~/Games/ReTri --no-update-check --set resolution=2x
 | `LARECOMP_HOST_INPUT` | script (see below) | Scripted host input that goes through the bindings and menus like a player's: keys, controller buttons, typing, mouse, window resize, screenshots. |
 | `LARECOMP_BIND_TEST` | `frame:pad\|key:<input>:<host>,...` | Start a rebind capture of `<input>` (a `bind_*` name such as `a`, `zl`) at that frame and press `<host>` 90 frames later (`esc` cancels, `wait` times out). `frame:reset:pad\|key` resets to defaults. |
 | `LARECOMP_KBD_AUTO` | text | Answer the game's keyboard dialog (name entry) with this text at once. |
+| `LARECOMP_NO_STICK_DEAD` | 1 | Give the game the controller's sticks as SDL reads them, without the dead zone around the centre. |
 | `LARECOMP_PAD_TYPE` | `xbox`, `playstation` (or `ps`), other = Nintendo | Pretend the controller is of this family (button labels and confirm/back layout). |
 | `LARECOMP_SAVE_DIR` | folder | Use this folder for saves (`save_0/` with `save.meta`, `slot00`, `slot01`) instead of the normal save folder. Test runs should always set it to a scratch copy. |
 | `LARECOMP_SETTINGS` | file path | Use this settings file instead of `larecomp.ini`, so test runs never change the player's settings. |
@@ -91,6 +92,7 @@ eowrecomp --play --data-dir ~/Games/ReTri --no-update-check --set resolution=2x
 | `LARECOMP_WINDOW_POS` | `x,y` | Mac: window position. |
 | `LARECOMP_HIDDEN` | 1 | Never show the window: renders off screen without taking focus. The game also keeps running when unfocused. |
 | `LARECOMP_SCALE` | number | Force the render height in units of 1080 lines (`0.5` = 540 lines, `1` = 1080, `2` = 2160). Overrides the resolution setting. |
+| `LARECOMP_PRESENT_AREA` | 0 | Downscale with one bilinear tap again (as before the area average) when the game renders larger than the window. For A/B shots. |
 | `LARECOMP_WINDOW_SHOT` | frame | Save the final window image (game and menus) at that frame. |
 | `LARECOMP_SHOT_PATH` | file path | Where `LARECOMP_WINDOW_SHOT` (and the start screen shot) is saved. Default `build/window.png`. |
 | `LARECOMP_EXIT_AFTER_SHOT` | 1 | Exit right after the `LARECOMP_WINDOW_SHOT` image is saved. |
@@ -119,7 +121,8 @@ Comma-separated entries, each starting with a frame:
 
 - `frame:key:<SDL key name>:frames`, `frame:pad:<button>:frames`: hold a key or controller button (names as in the
   `bind_*` lines of `larecomp.ini`, e.g. `Z`, `Keypad 0`, `south`, `ltrigger`).
-- `frame:lstick:<x>/<y>:frames`: hold the left stick at raw SDL units.
+- `frame:lstick:<x>/<y>:frames`, `frame:rstick:<x>/<y>:frames`: hold the left or right stick at raw SDL units (before
+  the dead zone).
 - `frame:sdlkey:<key>:frames`, `frame:sdlpad:<button>:frames`, `frame:sdlaxis:<axis>=<value>:frames`: send real SDL
   events, which reach menus and the on-screen keyboard first.
 - `frame:type:<text>`: type text as key events (`{Escape}` presses that key). No `,` or `:` in the text.
@@ -166,10 +169,14 @@ It is a debug option, not in `--help`. The shaders are prepared first, as with `
 
 One `frame:level:locator` entry: the warp is queued at exactly that frame, so pick one after the save is in play. The
 level and locator are a place from the game's level files, as in the overlay menu's Warp tab;
-`LARECOMP_LOG_PLACES=1` logs them all as `[place]` lines.
+`LARECOMP_LOG_PLACES=1` logs them all as `[place]` lines (with their room and position).
 
 Use it with `--load-save` (to get into a save) and `LARECOMP_SAVE_DIR` (so the run does not touch real saves).
 `LARECOMP_WARP_TOUR=<from>[:<to>]` warps to every place in turn instead, with a screenshot of each in `build/tour/`.
+
+Through the Warp tab (with `LARECOMP_MENU_AT` and `LARECOMP_MENU_TAB=4`): `LARECOMP_WARP_SHOW=<name or locator>` opens
+the list on that place and shows it on the map; `LARECOMP_WARP_MENU_PICK=<name or locator>` warps there as picking it
+does.
 
 ### Places with no spawn point, and fights already won (Echoes of Wisdom)
 
@@ -201,7 +208,10 @@ on a scratch save.
 | `LARECOMP_BLUR_REMOVAL` | 0 / 1 | Override the blur removal setting. |
 | `LARECOMP_PROMPTS` | `xbox`, `playstation`, `nintendo`, other = auto | Force the button icon style. |
 | `LARECOMP_MENU_AT` | frame | Open the overlay menu at that frame. |
-| `LARECOMP_MENU_TAB` | page number | The page the overlay menu opens on: `4` Warp, `9` Quit. Other numbers open Settings on that tab (`0` Video, `1` Audio, `8` Controls, `11` General). |
+| `LARECOMP_MENU_TAB` | page number | The page the overlay menu opens on: `4` Warp, `5` Cheats, `9` Quit. Other numbers open Settings on that tab (`0` Video, `1` Audio, `8` Controls, `11` General). |
+| `LARECOMP_CHEATS` | `hearts,energy,rupees` | Turn those cheats on for this run (not saved). |
+| `LARECOMP_CHEATS_DRAIN` | `frame,frame,...` | At each frame, leave Zelda with a quarter heart and an empty energy gauge (to see the cheats refill them). |
+| `LARECOMP_SAVE_EDIT` | `frames:change,...` | That many frames after the save is in play, change it as the Save Editor would: `max`, `refill`, `hearts=<3-20>`, `health=<quarter hearts>`, `rupees=<n>`, `gauge=<0-3>`, `energy=<n>`. The save folder is backed up first, as for the editor. |
 | `LARECOMP_MENU_BAR` | entry number | Open the menu bar alone, its cursor on that entry: `0` Settings, `3` Warp, `7` Quit, `8` the close button. |
 | `LARECOMP_TOUCH_SHOW_INPUT` | 0 / 1 | iPhone, iPad and Android: show scripted input (`LARECOMP_INPUT`) on the touch controls, the buttons lit and the stick moved. |
 | `LARECOMP_UPDATE_TAGS` | `tag,tag,...` | The update check sees these release tags instead of asking GitHub (no network). |
@@ -214,6 +224,7 @@ on a scratch save.
 | `LARECOMP_SPARKLE_FEED` | URL | macOS: Sparkle reads this appcast instead of the build's, and runs even in builds whose channel has no Update yet. |
 | `LARECOMP_SPARKLE_AUTOINSTALL` | `1` | macOS: an update Sparkle downloaded installs at once and the app restarts, as its Install and Relaunch button does (no window to click). |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
+| `LARECOMP_NO_OS_FONTS` | `1` | Use none of the OS's fonts for the game text, as on a Linux without any: the console's fonts in `fonts/`, else the bundled ones (BIZ UDPGothic, Noto Sans TC, DejaVu Sans). |
 
 ## Logging and diagnostics
 
@@ -264,6 +275,8 @@ These work on both Metal and Vulkan unless noted.
 | `LARECOMP_NO_FRAME_CLEAR` | 1 (Vulkan: 0 / 1) | Don't clear scene render targets at their first use each frame. On Vulkan the default is no clears on integrated GPUs. |
 | `LARECOMP_TEX_FULLHASH` | 1 | Hash every texture in full each time instead of the faster partial checks. |
 | `LARECOMP_NO_WIDESCREEN` | 1 | Turn the widescreen view off (16:9 framing everywhere). |
+| `LARECOMP_HUD_EDGES` | 1 | The game's HUD at the window's edges, as General > HUD = At edges. |
+| `LARECOMP_NO_HUD_CORNERS` | 1 | Keep the game's HUD in the centred 16:9 box, whatever General > HUD says. |
 | `LARECOMP_NO_PAUSE_FILL` | 1 | Keep the pause screen's backdrop in the 16:9 box on other window shapes (the game shows around it). |
 | `LARECOMP_WIDE_TEST` | ratio | Pretend the window has this shape, relative to 16:9 (e.g. `1.3125` for 21:9). |
 
@@ -292,6 +305,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_VALIDATION_STOP` | 1 | As `LARECOMP_VK_VALIDATION`, and exit at the first validation error. |
 | `LARECOMP_VK_PRESENT` | `mailbox`, `fifo`, `immediate` | Present mode (default mailbox, fifo with frame generation). |
 | `LARECOMP_VK_STRUCTURE` | 0 / 1 | Structured shaders (no jump loop). Default on for Mali and Adreno. |
+| `LARECOMP_VK_BRA_IF` | 0 / 1 | Predicated forward skips as an `if` instead of a jump-loop pc assignment. Default on for NVIDIA (RTX 50 device-lost workaround). |
 | `LARECOMP_VK_STATIC_STACKS` | 0 / 1 | Static branch stacks in shaders. Default follows `LARECOMP_VK_STRUCTURE`'s GPU default. |
 | `LARECOMP_VK_PUSH_CB` | 0 / 1 | Hot constant buffer words as push constants. Default on for Mali and Adreno. |
 | `LARECOMP_VK_INLINE_C1` | 0 / 1 | Inline constant buffer 1 into shaders. Default on for Mali and Adreno. |
@@ -363,7 +377,7 @@ Read by scripts in `tools/`, not by the app.
 ## Link's Awakening only
 
 These come from LAS Recomp and still read, but do nothing in Echoes of Wisdom: their hooks or game addresses are
-LA's, or they need the randomizer, which is off. `LARECOMP_TEST_CRASH`, `SHOTS`, `WARP_ON_LOAD`, `WARP_MENU_PICK`,
+LA's, or they need the randomizer, which is off. `LARECOMP_TEST_CRASH`, `SHOTS`, `WARP_ON_LOAD`,
 `SHADER_TOUR`, `PLACE`, `PLACE_Y`, `LOG_LINK`, `GIVE_ITEM`, `SET_FLAGS`, `LOG_FLAGS`, `CHEATS`, `COSMETICS`, `DAMAGE`,
 `WALK_SPEED`, `MOVE_360`, `NO_BUFF`, `HOOKSHOT_8WAY`, `HOOKSHOT_LOG`, `WEATHER`, `WEATHER_HARM`, `WEATHER_PUSH`,
 `LOG_WEATHER`, `PACE`, `RANDO_SEED`, and the seed and `vanilla` forms of `REBOOT_AT`.

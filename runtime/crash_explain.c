@@ -16,6 +16,7 @@ static uint64_t g_pc;      // a crash's host pc (0: a FATAL)
 int rt_romfs_files = -1;   // the game's own RomFS files (runtime/services/fs.c; -1: not read yet)
 uint64_t rt_romfs_bytes;   // their sizes summed (issue #391: one damaged file, every file there)
 int rt_romfs_missing;      // the game's files not found by name and size (#391: a renamed file keeps count and bytes)
+const char *rt_romfs_other;  // the romfs's release when it isn't the program's (game_romfs_other_release, #138)
 
 void rt_fatal_msg(const char *fmt, ...) {
     char b[512];
@@ -33,6 +34,9 @@ void rt_crash_fault(const char *what, uint64_t fa, uint64_t pc) {
 }
 
 static bool has(const char *s) { return strstr(g_line, s) != NULL; }
+// The driver reset the GPU (VK_ERROR_DEVICE_LOST, -4): from the present (record.c), a fence wait (exec.c) or any
+// VK_CHECK (vk.h). Issue #169 showed the generic "stopped because of an error" for it.
+static bool device_lost(void) { return has("device lost") || has("failed: -4 ("); }
 
 
 const char *rt_host_fn_name(uint64_t pc, uint64_t *offset);  // runtime/dispatch.c: inside the game code?
@@ -66,7 +70,7 @@ static bool in_gpu_driver(uint64_t pc) {
 }
 
 // The error is the graphics driver's: it crashed, or Vulkan failed (Android's driver error dialog: platform/linux.c)
-bool rt_fatal_is_driver(void) { return in_gpu_driver(g_pc) || has("VK_") || has("Vulkan"); }
+bool rt_fatal_is_driver(void) { return in_gpu_driver(g_pc) || has("VK_") || has("Vulkan") || device_lost(); }
 
 void rt_crash_explain(char *out, size_t n, const char *log_path) {
     static const char *const report = "Please report it as a GitHub issue and attach the log file below. "
@@ -78,6 +82,11 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(what, sizeof what, "ReTri found %d of the game's %d files, and the game stopped when it needed "
                  "one that's missing. Copy your game files again so none are missing, then set them up again on the "
                  "start screen (System).", rt_romfs_files, want_files);
+    } else if (rt_romfs_other && game_other_release_of(game_version())) {
+        snprintf(head, sizeof head, "Your game files are of two versions");
+        snprintf(what, sizeof what, "The game's program (exefs) is version %s, but its romfs is version %s, and the "
+                 "game stopped where they differ. Extract both from the same version, then set them up again on the "
+                 "start screen (System).", game_other_release_of(game_version()), rt_romfs_other);
     } else if (has("doesn't fit its language")) {
         snprintf(head, sizeof head, "Your game files' text has been changed");
         snprintf(what, sizeof what, "The game's text for this language comes from another language (a translation "
@@ -106,7 +115,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
                                                                          // unwind; runtime/hle/warp.c rt_cxa_throw)
         snprintf(head, sizeof head, "The game ran into an error it couldn't recover from");
         snprintf(what, sizeof what, "This is a bug in ReTri, not a problem with your game files or PC. %s", report);
-    } else if (has("GPU did not finish")) {  // (runtime/nvn/vulkan/exec.c: the GPU hung)
+    } else if (has("GPU did not finish") || device_lost()) {  // (runtime/nvn/vulkan/exec.c: the GPU hung or faulted)
         snprintf(head, sizeof head, "Your graphics driver stopped responding");
 #ifdef __ANDROID__
         extern bool vk_qualcomm_driver(void);  // runtime/nvn/vulkan/device.c

@@ -28,11 +28,14 @@ bool maxwell_gmem_lazy;
 bool maxwell_gmem_fs_miss;
 bool maxwell_glsl_stack_vars = true;
 bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno)
+bool maxwell_glsl_bra_if;  // predicated forward skips as an `if` by default (exec.c: NVIDIA)
 bool maxwell_glsl_fast_minmax;  // the GPU's min / max / clamp for fmin / fmax / saturate (exec.c: Android)
 bool maxwell_glsl_image_stores;  // compute SUST.B as storage image stores (exec.c: shaderStorageImageWriteWithoutFormat)
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
+bool maxwell_glsl_late_depth;  // fragment shaders that discard write gl_FragDepth (exec.c: Turnip on Adreno 7xx and later)
+bool maxwell_glsl_quad_ops;  // fragment quad xor shuffles as quad swaps, others the lane's own value (exec.c: quad operations in fragment shaders)
 const uint8_t *maxwell_const_data;
 uint32_t maxwell_const_size;
 bool maxwell_gmem_mirror;
@@ -131,6 +134,7 @@ typedef struct {
     // GLSL (fields kept last: the MSL path's layout, including its out-of-range reg_used writes, is unchanged)
     bool glsl;               // emit Vulkan GLSL: dialect-specific constructs here, the rest via glsl_rewrite()
     bool quad_used;          // (GLSL) a quad swap through derivatives was emitted: the qswap helpers go in the prelude
+    bool quad_ops_used;      // (GLSL) a subgroup quad swap was emitted: GL_KHR_shader_subgroup_quad
     bool uses_gmem_store;    // STG present: the gmem buffer is not readonly
     uint32_t gatom_ops;      // (GLSL) RED / ATOM operations used (gatom_key bits): GMATOM_* functions in the prelude
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
@@ -2017,6 +2021,24 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
             set_reg(c, d, t);
         } else if (c->glsl && maxwell_glsl_quad_deriv && c->stage == STAGE_FRAGMENT) {
             set_reg(c, d, R(a));  // (no subgroups in fragment shaders here) any other shuffle: the lane's own value
+        } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT && mode == 3 && bits(w, 28, 1) &&
+                   bits(w, 20, 5) >= 1 && bits(w, 20, 5) <= 3) {
+            // A quad xor in a fragment shader as a quad swap, like Metal's quad_shuffle_xor: Vulkan has the helper
+            // invocations beside a triangle's edge pixels take part in quad operations, but not in subgroupShuffleXor.
+            static const char *const qs[] = {"", "subgroupQuadSwapHorizontal", "subgroupQuadSwapVertical", "subgroupQuadSwapDiagonal"};
+            sprintf(t, "%s(%s)", qs[bits(w, 20, 5)], R(a));
+            c->quad_ops_used = true;
+            set_reg(c, d, t);
+        } else if (c->glsl && maxwell_glsl_quad_ops && c->stage == STAGE_FRAGMENT) {
+            // Any other shuffle in a fragment shader (beyond the quad): the lane's own value. EoW's PBR materials OR
+            // their light-cluster masks across the warp (a butterfly 1..16, or index shuffles over the ballot when lanes
+            // are off) to run one light loop for the whole warp. Vulkan leaves helper invocations out of these
+            // subgroup operations, so the lanes beside a triangle's edge read garbage bits: stale lights, white dots
+            // along the edges of models and floors after the light burst when Zelda breaks out of the crystal (#147,
+            // RADV on an RX 9070 XT; a 64-wide wave also mixes two warps). Which pixels share a warp is up to the GPU,
+            // so the game can't depend on the others' masks: the pixel's own mask lights it the same. (Every EoW pixel
+            // program with shuffles that was checked, 725, uses them only for this mask.)
+            set_reg(c, d, R(a));
         } else if (c->glsl && c->stage == STAGE_COMPUTE) {
             // (as the Metal compute branch below: C's clamp and segment mask; a source lane out of range reads the
             // lane's own value and clears Pd - EoW's reductions test Pd before adding.) Lanes are counted within a
@@ -2553,6 +2575,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
+    if (c->quad_ops_used) sp(&s, "#extension GL_KHR_shader_subgroup_quad : require\n");
     sp(&s, "%s", glsl_prelude + sizeof "#version 460\n" - 1);
     static int exact = -1;
     if (exact < 0) exact = getenv("LARECOMP_VK_EXACT_H2F") && atoi(getenv("LARECOMP_VK_EXACT_H2F")) != 0;
@@ -2846,6 +2869,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         if (c->omap_depth) {
             if (c->reg_used[r + 1]) sp(&s, "  gl_FragDepth = as_f(r%d);\n", r + 1);
             else sp(&s, "  gl_FragDepth = gl_FragCoord.z;\n");
+        } else if (maxwell_glsl_late_depth && info->uses_discard) {
+            sp(&s, "  gl_FragDepth = gl_FragCoord.z;\n");  // (maxwell_glsl_late_depth: the depth test after the discard)
         }
     }
     sp(&s, "}\n");
@@ -3652,9 +3677,18 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     static int annotate = -1;
     if (annotate < 0) annotate = getenv("LARECOMP_SAVE_MSL") != NULL;
     c->branchy = any_branch;
+    // A simple predicated forward skip stays in the instruction stream instead of sending divergent lanes back through
+    // the pc dispatcher: NVIDIA's RTX 50 driver faults with an invalid instruction pointer on the latter (621.40, the
+    // Gerudo boss's spinning attack), and the if lets the lanes rejoin at the target. Other branches and MSL are as
+    // before. maxwell_glsl_bra_if: exec.c turns it on for NVIDIA; LARECOMP_VK_BRA_IF overrides.
+    int open_skips = 0;
+    size_t skip_close_at = 0;
     for (size_t i = 0; i < end && !c->fail; i++) {
         if (i % 4 == 0) continue;
         uint32_t pc = (uint32_t)(i * 8);
+        if (open_skips && i == skip_close_at) {
+            while (open_skips > 0) { sp(&c->body, "  }\n"); open_skips--; }
+        }
         if (c->structured) {
             int bi = blk_of[i];
             if (sblk[bi].first == i) {  // (the block's GLSL on its own; a target of an `ahead` BRX: its dispatch is over)
@@ -3679,7 +3713,29 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         }
         if (any_branch && label[i]) sp(&c->body, "  case %uu:\n", pc);
         if (annotate) sp(&c->body, "    // pc %x: %016llx\n", pc, (unsigned long long)((const uint64_t *)code)[i]);
-        emit_insn(c, ((const uint64_t *)code)[i], pc);
+        uint64_t branch = ((const uint64_t *)code)[i];
+        if (maxwell_glsl_bra_if && c->glsl && any_branch && (branch & 0xfff0000000000020ull) == 0xe240000000000000ull) {
+            int pr = (int)bits(branch, 16, 3);
+            bool prn = bits(branch, 19, 1);
+            int64_t target = norm_target((int64_t)pc + 8 + sbits(branch, 20, 24));
+            size_t at = target > 0 ? (size_t)(target / 8) : 0;
+            bool predicated = !(pr == PT && !prn), never = pr == PT && prn;
+            // (at % 4: a target on a control word would never reach the close below, which skips those slots)
+            if (predicated && !never && target > (int64_t)pc + 8 && at < end && at % 4 != 0 && label[at] &&
+                (!open_skips || at == skip_close_at)) {
+                bool no_inner_label = true;
+                for (size_t j = i + 1; j < at; j++)
+                    if (j % 4 != 0 && label[j]) { no_inner_label = false; break; }
+                if (no_inner_label) {
+                    sp(&c->body, "  if (%s) {\n", P(pr, !prn));
+                    open_skips++;
+                    skip_close_at = at;
+                    info->num_insts++;
+                    continue;
+                }
+            }
+        }
+        emit_insn(c, branch, pc);
         light_tiles_fix(c, (const uint64_t *)code, end, pc);
         ao_grid_fix(c, (const uint64_t *)code, end, pc);
         if (dbg && pc == maxwell_dbg_pc) {

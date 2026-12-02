@@ -9,9 +9,8 @@
 > As with anything on the internet, you run the code at your own discretion.
 
 > [!WARNING]
-> **This is the first public release.** A playable game with a good experience isn't a certainty yet. It works on our
-> hardware; now we need yours to find the gaps. Please open a [GitHub issue](https://github.com/peiikai/ReTri/issues)
-> for any problem you come across, and include your `eowrecomp.log` file and your system specifications.
+> **ReTri is in beta.** Please open a [GitHub issue](https://github.com/peiikai/ReTri/issues) for any problem you
+> come across, and include your `eowrecomp.log` file and your system specifications.
 
 **ReTri** is a static recompilation of *The Legend of Zelda: Echoes of Wisdom* (Nintendo Switch, 2024) into a
 native Windows, macOS and Linux application. Android and iOS builds are in testing on nightly builds.
@@ -311,6 +310,7 @@ Thanks also to everyone who reports issues and tests builds. Your logs and scree
 - [Hylia Serif](https://artsyomni.com/hyliaserif) by Omni Jacala - the start screen's title and this page's header (free, not for profit; `third_party/fonts/HyliaSerif/README.md`)
 - [Baloo 2](https://github.com/EkType/Baloo2) by Ek Type - the start screen's font (SIL Open Font License 1.1, `third_party/fonts/Baloo2/OFL.txt`)
 - [BIZ UDPGothic](https://github.com/googlefonts/morisawa-biz-ud-gothic) by Morisawa - the game's text on Linux and Windows 10 when you haven't imported the Switch fonts: a free font from the same universal-design gothic family as the Switch's UD Shin Go (SIL Open Font License 1.1, `third_party/fonts/BIZUDPGothic/OFL.txt`)
+- [Noto Sans TC](https://fonts.google.com/noto/specimen/Noto+Sans+TC) by Google and Adobe - the game's Traditional Chinese text on Linux, iPhone / iPad and Android when you haven't imported the Switch fonts (SIL Open Font License 1.1, `third_party/fonts/NotoSansTC/OFL.txt`)
 - [DejaVu Sans](https://dejavu-fonts.github.io) - the in-game menu and button letters when no system font fits, and the game text's last resort (Bitstream Vera / DejaVu license, `third_party/fonts/DejaVu/LICENSE`)
 - [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) - Windows and Linux renderer (MIT)
 - [Monocypher](https://monocypher.org) by Loup Vaillant and contributors - checks the signature of updates on Windows and
