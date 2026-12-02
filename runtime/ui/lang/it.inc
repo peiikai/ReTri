@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "Quanti danni fa ogni colpo, da metà fino a otto volte il normale."},
 {"One-hit KO", "KO in un colpo"},
 {"One hit and Link is down, no matter how many hearts he has.", "Basta un colpo e Link va al tappeto, non importa quanti cuori abbia."},
+{"One hit and Zelda is down, no matter how many hearts she has.", "Basta un colpo e Zelda va al tappeto, non importa quanti cuori abbia."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Pupazzo"},
 {"Ribbon", "Fiocco"},

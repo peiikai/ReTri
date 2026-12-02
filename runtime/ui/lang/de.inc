@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "Wie viel Schaden jeder Treffer macht, von halb bis achtfach."},
 {"One-hit KO", "Ein Treffer K.O."},
 {"One hit and Link is down, no matter how many hearts he has.", "Ein Treffer und Link ist besiegt, egal wie viele Herzen er hat."},
+{"One hit and Zelda is down, no matter how many hearts she has.", "Ein Treffer und Zelda ist besiegt, egal wie viele Herzen sie hat."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Puppe"},
 {"Ribbon", "Schleife"},

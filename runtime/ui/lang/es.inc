@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "Cuánto daño hace cada golpe, desde la mitad hasta ocho veces lo normal."},
 {"One-hit KO", "Muerte súbita"},
 {"One hit and Link is down, no matter how many hearts he has.", "Un golpe y Link cae, tenga los corazones que tenga."},
+{"One hit and Zelda is down, no matter how many hearts she has.", "Un golpe y Zelda cae, tenga los corazones que tenga."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Figura"},
 {"Ribbon", "Lazo"},

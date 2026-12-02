@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "Les dégâts de chaque coup, de la moitié jusqu'à huit fois la normale."},
 {"One-hit KO", "Mort en un coup"},
 {"One hit and Link is down, no matter how many hearts he has.", "Un seul coup et Link tombe, peu importe ses cœurs."},
+{"One hit and Zelda is down, no matter how many hearts she has.", "Un seul coup et Zelda tombe, peu importe ses cœurs."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Peluche"},
 {"Ribbon", "Ruban"},

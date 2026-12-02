@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "1回の攻撃で受けるダメージです。半分から通常の8倍まで。"},
 {"One-hit KO", "一撃でやられる"},
 {"One hit and Link is down, no matter how many hearts he has.", "ハートがいくつあっても、1回攻撃を受けるとやられてしまいます。"},
+{"One hit and Zelda is down, no matter how many hearts she has.", "ハートがいくつあっても、1回攻撃を受けるとやられてしまいます。"},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "人形"},
 {"Ribbon", "リボン"},
