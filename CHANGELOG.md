@@ -40,6 +40,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   place under the cursor. The list now holds the game's real arrival points, so warps land where they say.
 
 ### Fixed
+- Android: on phones with three core sizes (Retroid Pocket Duo), the game no longer runs on one core at 30 fps.
+  Its threads now use all the big cores Android gives the app. From LAS Recomp.
 - Start screen: Back (B or Esc) no longer clears the selected row when there is nothing to go back to.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
