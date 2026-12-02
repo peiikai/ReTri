@@ -128,11 +128,13 @@ RT_ON_RESET(input_rumble_reset) {
     input_rumble_permit(true);
 }
 
-// Controller light (runtime/led.h): the light bar of the game's controller shows Link's health. UI thread only.
+// Controller light (runtime/led.h): the light bar of the game's controller shows Link's (EoW: Zelda's) health. UI
+// thread only.
 // While the option is off (or nothing is in play) SDL_SetGamepadLED is never called: the one call that hands the
 // light back is made when we stop owning it.
 int game_in_play(void);                // hle/warp.c
 int cheats_link_health(int *max);      // ui/cheats.mm
+int cheats_other_health(int *max);     // hle/cheats_other.c (EoW)
 static SDL_JoystickID led_pad_id;      // the pad the state below is about
 static bool led_capable, led_lit;      // it has an RGB light / we set its colour
 static LedColor led_last;
@@ -163,7 +165,7 @@ void input_led_poll(void) {
     }
     if (!led_capable) return;
     if (!g_settings.controller_light) { led_restore("off"); return; }
-    int max = 0, hp = game_in_play() ? cheats_link_health(&max) : -1;
+    int max = 0, hp = game_other() ? cheats_other_health(&max) : game_in_play() ? cheats_link_health(&max) : -1;
     if (hp < 0 || max <= 0) { led_restore("not in play"); return; }
     uint64_t now = SDL_GetTicks();
     if (led_prev_hp >= 0 && hp < led_prev_hp && max == led_prev_max) led_hurt_ms = now;

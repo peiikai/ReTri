@@ -31,6 +31,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
 - Difficulty settings (Gameplay tab), as in LAS Recomp: Damage taken (half up to 8x) and One-hit KO. Healing is
   unchanged.
+- Controller light (Settings > Controls > Controller, On by default), as in LAS Recomp: on a controller with a light
+  bar (DualSense, DualShock 4), the light shows Zelda's health: green when full, through yellow to red, a slow red
+  pulse at one heart or less, and a white flash when she is hurt.
 
 ### Changed
 - Resolution above the window's size (2x-8x) now looks smoother: each window pixel averages all the game pixels it

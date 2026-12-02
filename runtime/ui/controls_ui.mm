@@ -411,7 +411,8 @@ extern "C" void controls_tab_draw(float scale) {
             g_settings.rumble_strength = (i + 1) * 25;
         opt_child_end();
     }
-    if (la) opt_toggle("Controller light", &g_settings.controller_light, true, "The light bar shows Link's health.");
+    opt_toggle("Controller light", &g_settings.controller_light, true,
+               la ? "The light bar shows Link's health." : "The light bar shows Zelda's health.");
     {  // (EoW too: runtime/nvn/texpatch.c)
         static const char *const fam[] = {LN("Nintendo"), LN("Xbox"), LN("PlayStation")};
         char autol[64];  // (in the menus' language already: the row leaves it as it is)

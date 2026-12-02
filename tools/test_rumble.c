@@ -47,6 +47,8 @@ void ipc_return_object(IpcResp *r, Service *s) { abort(); }
 // The controller light (input_led_poll) and the menus' button family (input_menu_family) in input.c; not under test.
 int game_in_play(void) { abort(); }
 int cheats_link_health(int *max) { abort(); }
+int cheats_other_health(int *max) { abort(); }  // (EoW: runtime/hle/cheats_other.c)
+const char *game_other(void) { return NULL; }  // (LA: runtime/game_addresses.c)
 int bind_label_family(void) { abort(); }
 
 static IpcResp request(uint32_t cmd, const void *data, uint32_t size) {

@@ -29,6 +29,8 @@ Service *service_new(const char *n, ServiceHandler h, void *state) { abort(); }
 void ipc_return_object(IpcResp *r, Service *s) { abort(); }
 int game_in_play(void) { abort(); }
 int cheats_link_health(int *max) { abort(); }
+int cheats_other_health(int *max) { abort(); }  // (EoW: runtime/hle/cheats_other.c)
+const char *game_other(void) { return NULL; }  // (LA: runtime/game_addresses.c)
 int bind_label_family(void) { abort(); }
 void blip_request(void) { abort(); }  // (input.c's F10: runtime/nvn/metal.m)
 int16_t g_bind_pad[BIND_PAD_COUNT], g_bind_key[BIND_KEY_COUNT];  // (A on the bottom button, as by default)

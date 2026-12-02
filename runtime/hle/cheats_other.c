@@ -94,6 +94,13 @@ static void difficulty_tick(uint64_t r) {
 
 bool cheats_other_ready(void) { return status_r() != 0; }
 uint64_t cheats_other_status(void) { atomic_store(&g_status_edited, 1); return status_r(); }  // (player_other.h: the Save Editor's)
+// Zelda's health and its maximum, quarter hearts, or -1: no save in play (controller light: runtime/hle/input.c)
+int cheats_other_health(int *max) {
+    uint64_t r = status_r();
+    if (!r) return -1;
+    *max = I32(r, MAX_HP);
+    return I32(r, HP);
+}
 
 // Game thread, once a frame
 void cheats_other_tick(void) {
