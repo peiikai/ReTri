@@ -39,6 +39,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Still World, Challenges) into areas that open like folders, with search, controller navigation and a map of the
   place under the cursor. The list now holds the game's real arrival points, so warps land where they say.
 
+### Removed
+- Audio > "Power-up music": a leftover from LAS Recomp. Echoes of Wisdom has no Guardian Acorns or Pieces of Power.
+
 ### Fixed
 - Android: on phones with three core sizes (Retroid Pocket Duo), the game no longer runs on one core at 30 fps.
   Its threads now use all the big cores Android gives the app. From LAS Recomp.
