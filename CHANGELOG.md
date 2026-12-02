@@ -47,6 +47,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android: on phones with three core sizes (Retroid Pocket Duo), the game no longer runs on one core at 30 fps.
   Its threads now use all the big cores Android gives the app. From LAS Recomp.
 - Start screen: Back (B or Esc) no longer clears the selected row when there is nothing to go back to.
+- Less stutter the first time some places and effects show: 80 more shader variants from players' logs are
+  built on the start screen.
+- NVIDIA RTX 50 (driver 621.40): the Gerudo boss's spinning attack no longer crashes the game (#169). A
+  shader effect in that attack made the driver reset the graphics card. Found and fixed by @WhiteBison1111.
+- Vulkan: when the graphics card resets (device lost), the error now says the graphics driver stopped responding,
+  not just "ReTri stopped because of an error". On Windows the log now names the game's functions in a crash.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.
 - The in-game menu's Warp opens again with a save loaded (it showed "Load a save first.").

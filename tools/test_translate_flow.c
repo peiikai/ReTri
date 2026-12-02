@@ -76,6 +76,18 @@ static int cases(Case *cs) {
         put(c, 0x68, exit_());
         put(c, 0x70, bra(0x70, 0x70, 7, false));
     }
+    {   // two forward skips to the next label, as in the Gerudo boss's vertex effect
+        Case *c = &cs[n++];
+        *c = (Case){.name = "Two consecutive @!P0 BRA forward skips"};
+        prologue(c);
+        put(c, 0x38, bra(0x38, 0x58, 0, true));
+        put(c, 0x48, mov32i(0, ONE));
+        put(c, 0x50, NOP);
+        put(c, 0x58, bra(0x58, 0x70, 0, true));
+        put(c, 0x68, NOP);
+        put(c, 0x70, exit_());
+        put(c, 0x78, bra(0x78, 0x78, 7, false));
+    }
     return n;
 }
 
@@ -112,6 +124,7 @@ int main(int argc, char **argv) {
     bool glsl = strcmp(mode, "msl") != 0, structured = !strcmp(mode, "structured");
     setenv("LARECOMP_VK_STATIC_STACKS", structured ? "1" : "0", 1);
     setenv("LARECOMP_VK_STRUCTURE", structured ? "1" : "0", 1);
+    maxwell_glsl_bra_if = glsl;  // (exec.c turns it on for NVIDIA; the glsl modes test the if form)
     FILE *o = fopen(argv[2], "w");
     if (!o) { perror(argv[2]); return 2; }
     fputs(prelude, o);
@@ -131,6 +144,13 @@ int main(int argc, char **argv) {
         bool has_pc = strstr(start, "switch (pc)") != NULL;
         if (has_pc == structured) {
             printf("FAIL %s (%s): %s\n", cs[i].name, mode, structured ? "kept the state machine" : "no state machine");
+            bad++;
+        }
+        // Forward skips become lexical ifs in the ordinary GLSL state machine; assigning pc would regress to the
+        // dispatch pattern that faults on RTX 50. The semantics check below covers both modes either way.
+        if (glsl && !structured && i == 2 && (!strstr(s->msl, "if (p0) {") || strstr(s->msl, "pc = 88u; continue;") ||
+                                             strstr(s->msl, "pc = 112u; continue;"))) {
+            printf("FAIL %s (%s): forward skips still assign pc\n", cs[i].name, mode);
             bad++;
         }
         fprintf(o, "static uint case%d(float c) %.*s  return r0;\n}\n", i, (int)(end - start), start);
