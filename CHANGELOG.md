@@ -37,7 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   covers instead of taking one, so edges and text no longer shimmer. From LAS Recomp.
 - Warp tab: laid out as in LAS Recomp. Places are grouped (Overworld, Towns & houses, Dungeons, Small dungeons,
   Still World, Challenges) into areas that open like folders, with search, controller navigation and a map of the
-  place under the cursor. The list now holds the game's real arrival points, so warps land where they say.
+  place under the cursor (the level drawn as land, its places in gold, with a key). The list now holds the game's
+  real arrival points, so warps land where they say.
 
 ### Removed
 - Audio > "Power-up music": a leftover from LAS Recomp. Echoes of Wisdom has no Guardian Acorns or Pieces of Power.
