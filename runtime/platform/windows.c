@@ -322,11 +322,12 @@ static bool log_live_lock(HANDLE file, bool exclusive) {
     return LockFileEx(file, LOCKFILE_FAIL_IMMEDIATELY | (exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0), 0, 1, 0, &at);
 }
 
-typedef struct { char name[MAX_PATH]; FILETIME created; } SessionLog;
+// Launch order is the stamp in the name (fixed-width hex, so the names sort by it), not the creation time: NTFS
+// file name tunneling can hand a new log the creation time of one pruned moments before (CI run 46815224256).
+typedef struct { char name[MAX_PATH]; } SessionLog;
 static int newest_log(const void *a, const void *b) {
     const SessionLog *x = a, *y = b;
-    int time = CompareFileTime(&y->created, &x->created);
-    return time ? time : strcmp(y->name, x->name);
+    return strcmp(y->name, x->name);
 }
 static bool session_log_name(const char *name) {  // eowrecomp-backup-<filetime hex>-<pid>.log
     if (strncmp(name, "eowrecomp-backup-", 17)) return false;
@@ -382,7 +383,7 @@ static SessionLog *list_logs(const char *dir, size_t *count) {
         if (!next) { free(logs); FindClose(find); return NULL; }
         logs = next;
         snprintf(logs[n].name, sizeof logs[n].name, "%s", data.cFileName);
-        logs[n++].created = data.ftCreationTime;
+        n++;
     } while (FindNextFileA(find, &data));
     FindClose(find);
     if (n > 1) qsort(logs, n, sizeof *logs, newest_log);
@@ -446,9 +447,9 @@ static void log_tee_start(HANDLE out) {
     if (t) CloseHandle(t);
 }
 
-// ReFS (a Dev Drive) refuses MoveFileEx's replace with ERROR_ACCESS_DENIED while the old eowrecomp.log is a link to
-// a session log that is still open. A POSIX-semantics rename replaces the name all the same. (Declared here for
-// older mingw headers: FileRenameInfoEx and the FILE_RENAME_INFO layout with Flags.)
+// Some ReFS volumes (GitHub's Windows runners) refuse MoveFileEx's replace with ERROR_ACCESS_DENIED while the old
+// eowrecomp.log is a link to a session log that is still open. A POSIX-semantics rename replaces the name all the
+// same. (Declared here for older mingw headers: FileRenameInfoEx and the FILE_RENAME_INFO layout with Flags.)
 #ifndef FILE_RENAME_FLAG_REPLACE_IF_EXISTS
 #define FILE_RENAME_FLAG_REPLACE_IF_EXISTS 0x1
 #endif
@@ -501,7 +502,7 @@ static void publish_stale_alias(void) {
 
 // NTFS can give the newest session both names, keeping eowrecomp.log current even after a crash. On filesystems
 // without hard links, copy on exit instead. The unique session header identifies who owns the latest report;
-// creation times can collide for simultaneous launches. The startup mutex also covers this replacement.
+// stamps can collide for simultaneous launches. The startup mutex also covers this replacement.
 static void publish_log(void) {
     log_tee_drain(true);
     if (!g_log_path[0] || !lock_logs()) return;
@@ -584,6 +585,13 @@ static void log_to_file_without_console(void) {
     if (!lock_logs()) return;
     FILETIME now; GetSystemTimeAsFileTime(&now);
     unsigned long long stamp = ((unsigned long long)now.dwHighDateTime << 32) | now.dwLowDateTime;
+    if (fresh) {  // (after every earlier launch, even within one clock tick or after the clock went back)
+        size_t n;
+        SessionLog *logs = list_logs(dir, &n);
+        unsigned long long last = n ? strtoull(logs[0].name + 17, NULL, 16) : 0;
+        if (stamp <= last) stamp = last + 1;
+        free(logs);
+    }
     int used = fresh ? snprintf(g_log_path, sizeof g_log_path, "%seowrecomp-backup-%016llx-%lu.log", dir, stamp,
                                (unsigned long)GetCurrentProcessId())
                      : snprintf(g_log_path, sizeof g_log_path, "%s", inherited);

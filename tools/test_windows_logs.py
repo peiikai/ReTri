@@ -187,7 +187,8 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
             if f.suffix not in ('.log', '.tmp'): continue
             lines = f.read_bytes().splitlines()
             notes = [l for l in lines if l.startswith(b'[log]')]
-            print(f'{f.name}: {f.stat().st_size} bytes, links {os.stat(f).st_nlink}, first {lines[:1]}, last {lines[-1:]}, {notes}')
+            print(f'{f.name}: {f.stat().st_size} bytes, links {os.stat(f).st_nlink}, created {getattr(f.stat(), 'st_birthtime_ns', f.stat().st_ctime_ns)},'
+                  f' first {lines[:1]}, last {lines[-1:]}, {notes}')
 
     def rotation(environment, live_alias):
         try: rotation_steps(environment, live_alias)
@@ -215,15 +216,17 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
             if live.poll() is None: release(live, live_log)
 
     rotation(env, True)
-    # ReFS (a Dev Drive) refuses MoveFileEx's replace while the alias links to an open log: the POSIX rename keeps it
+    # Some ReFS volumes refuse MoveFileEx's replace while the alias links to an open log: the POSIX rename keeps it
     # live. Without that either, the newest run copies its log there on exit, and older exits still leave it alone.
     locked_env = env | {'TEST_ALIAS_LOCKED':'1'}
     rotation(locked_env, True)
     stale_env = locked_env | {'TEST_RENAME_LOCKED':'1'}
     rotation(stale_env, False)
-    handoff = start('handoff', stale_env); finish(handoff)
+    # (with an old creation time, as NTFS name tunneling can give it: launch order is the stamp in the name)
+    handoff = start('handoff', stale_env | {'TEST_LOG_TIME_COLLISION':'1'}); finish(handoff)
     handoff_log, = temporary.glob(f'eowrecomp-backup-*-{handoff.pid}.log')
-    assert (temporary/'eowrecomp.log').read_bytes() == handoff_log.read_bytes(), 'Relaunched game left the alias stale'
+    if (temporary/'eowrecomp.log').read_bytes() != handoff_log.read_bytes():
+        listing(); raise AssertionError('Relaunched game left the alias stale')
 
     # FAT/exFAT fallback copies on exit and still chooses by launch order.
     fallback_env = env | {'TEST_NO_HARDLINK':'1', 'TEST_LOG_TIME_COLLISION':'1'}
