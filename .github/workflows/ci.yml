@@ -327,9 +327,12 @@ jobs:
           exit $bad
       # MSYS2 UCRT64 with the packages tools/setup_windows.ps1 installs (minus the debugger / validation layers),
       # binutils for windres (the exe's icon), git for tools/test_translate.sh
+      # MSYS2 on C: (NTFS). Some runners put D: on ReFS, where the hard-linked clang.exe sees itself as clang++.exe
+      # and builds .c files as C++. C:\msys64 already exists on the image, hence its own folder.
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
+          location: C:\ci-msys2
           update: true
           install: make git python curl tar xz unzip
           pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -391,6 +394,8 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
       - name: SIMD rounding and host-state regression
         run: |
           clang -std=gnu11 -O1 -mfma -pthread tools/test_simd_rounding.c -o build/test-simd-rounding.exe
@@ -443,6 +448,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
+          location: C:\ci-msys2
           update: true
           install: make git curl unzip
           pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
@@ -500,6 +506,8 @@ jobs:
           build/test-lazy-commit.exe
       - name: Windows session log regression
         run: python tools/test_windows_logs.py
+        env:
+          LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
       - name: iOS game-code build from this desktop
