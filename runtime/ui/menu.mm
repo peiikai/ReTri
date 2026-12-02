@@ -1052,8 +1052,9 @@ static void tab_audio(void) {
                "Stereo for speakers and headphones. 5.1 sends the game's surround mix to a 5.1 system.");
     opt_toggle("Movie audio", &g_settings.movie_audio, true,
                "Sound in the opening and ending movies. Changes the next time a movie plays.");
-    opt_toggle("Power-up music", &g_settings.powerup_music, true,
-               "Guardian Acorn and Piece of Power music. Off: keep the area's music. Both items still work.");
+    if (!game_other())  // (LA's Guardian Acorns / Pieces of Power: another game has neither)
+        opt_toggle("Power-up music", &g_settings.powerup_music, true,
+                   "Guardian Acorn and Piece of Power music. Off: keep the area's music. Both items still work.");
     opt_section("Effects");
     opt_toggle("Enable reverb", &g_settings.reverb, true,
                "The game's echo in caves, dungeons and big rooms.");
@@ -1555,7 +1556,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
     else
         for (int i : order)
-            tabs[ntabs++] = {names[i], i, in_game || i != 5};  // (another game: Gameplay has walk speed and mirror mode)
+            tabs[ntabs++] = {names[i], i, in_game || i != 5};  // (another game: Gameplay has walk speed, mirror mode and Difficulty)
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;

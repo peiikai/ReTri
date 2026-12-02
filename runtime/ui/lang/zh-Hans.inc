@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "每次受到的伤害，从一半到正常的八倍。"},
 {"One-hit KO", "一击倒地"},
 {"One hit and Link is down, no matter how many hearts he has.", "不管有多少颗心，林克受到一次攻击就会倒下。"},
+{"One hit and Zelda is down, no matter how many hearts she has.", "不管有多少颗心，塞尔达受到一次攻击就会倒下。"},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "娃娃"},
 {"Ribbon", "缎带"},

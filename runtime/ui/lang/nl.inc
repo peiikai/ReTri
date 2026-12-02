@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "Hoeveel schade elke treffer doet, van de helft tot acht keer normaal."},
 {"One-hit KO", "In één klap KO"},
 {"One hit and Link is down, no matter how many hearts he has.", "Eén treffer en Link gaat neer, hoeveel hartjes hij ook heeft."},
+{"One hit and Zelda is down, no matter how many hearts she has.", "Eén treffer en Zelda gaat neer, hoeveel hartjes ze ook heeft."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Knuffel"},
 {"Ribbon", "Strikje"},

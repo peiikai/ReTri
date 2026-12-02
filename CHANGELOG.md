@@ -24,11 +24,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   overworld's leaves, grass, sand, water, fences, walls and houses. Colors change live, shading kept.
 - "Text speed" setting (General tab): Normal (the game's own, default), Fast or Instant message text. Each message
   still waits for your button press. From LAS Recomp.
-- "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, map and item buttons can sit at the
-  screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default). Phones and tablets now
-  follow it too, with At edges as their default. From LAS Recomp.
+- "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, energy gauge, D-pad icons, map and
+  item buttons can sit at the screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default).
+  Phones and tablets now follow it too, with At edges as their default. From LAS Recomp.
 - Mirror mode (Gameplay tab, from LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
   The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
+- Difficulty settings (Gameplay tab), as in LAS Recomp: Damage taken (half up to 8x) and One-hit KO. Healing is
+  unchanged.
 - Controller light (Settings > Controls > Controller, On by default), as in LAS Recomp: on a controller with a light
   bar (DualSense, DualShock 4), the light shows Zelda's health: green when full, through yellow to red, a slow red
   pulse at one heart or less, and a white flash when she is hurt.
@@ -38,9 +40,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   covers instead of taking one, so edges and text no longer shimmer. From LAS Recomp.
 - Warp tab: laid out as in LAS Recomp. Places are grouped (Overworld, Towns & houses, Dungeons, Small dungeons,
   Still World, Challenges) into areas that open like folders, with search, controller navigation and a map of the
-  place under the cursor. The list now holds the game's real arrival points, so warps land where they say.
+  place under the cursor (the level drawn as land, its places in gold, with a key). The list now holds the game's
+  real arrival points, so warps land where they say.
+
+### Removed
+- Audio > "Power-up music": a leftover from LAS Recomp. Echoes of Wisdom has no Guardian Acorns or Pieces of Power.
 
 ### Fixed
+- Android: on phones with three core sizes (Retroid Pocket Duo), the game no longer runs on one core at 30 fps.
+  Its threads now use all the big cores Android gives the app. From LAS Recomp.
 - Start screen: Back (B or Esc) no longer clears the selected row when there is nothing to go back to.
 - Linux: the game in Traditional Chinese no longer shows a box for some characters (查, 阱, 哪) when no Switch
   font was imported. ReTri now ships a Traditional Chinese font for Linux, iPhone / iPad and Android.

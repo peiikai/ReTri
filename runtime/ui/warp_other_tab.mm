@@ -261,33 +261,69 @@ static View view_for(ImVec2 a, ImVec2 b, bool side, float u0, float u1, float v0
     v.ox = (a.x + b.x) / 2 - w * s / 2, v.oy = (a.y + b.y) / 2 - h * s / 2;
     return v;
 }
-// The actors as a grid of soft squares (one per cell with any): the level's shape. a, b: the box drawn in
-static void draw_shape(ImDrawList *dl, const View &v, ImVec2 a, ImVec2 b, const Geo &g, int room, bool top_only, ImU32 col) {
-    float cell = std::max(2.0f, std::min(6.0f, v.s * 1.5f));
+// The actors as land: a grid with a cell set where any actor stands, grown so a sparse level still reads as
+// one shape, filled and outlined. a, b: the box drawn in
+static void draw_shape(ImDrawList *dl, const View &v, ImVec2 a, ImVec2 b, const Geo &g, int room, bool top_only, ImU32 col, ImU32 edge) {
+    float cell = std::max(3.0f, std::min(b.x - a.x, b.y - a.y) / 64);
     int w = (int)((b.x - a.x) / cell) + 1, h = (int)((b.y - a.y) / cell) + 1;
     if (w <= 0 || h <= 0) return;
-    static std::vector<char> done;
-    done.assign((size_t)w * h, 0);
+    static std::vector<char> hit, land;
+    hit.assign((size_t)w * h, 0);
+    int n = 0;
     for (int i = 0; i < g.npts; i++) {
         const WarpOtherPt &p = g.pts[i];
         if (room >= 0 && p.room != room) continue;
         if (top_only) { auto r = g.rooms.find(p.room); if (r != g.rooms.end() && r->second.side) continue; }
         ImVec2 q = v.at(p.x, p.y, p.z);
         int cx = (int)((q.x - a.x) / cell), cy = (int)((q.y - a.y) / cell);
-        if (cx < 0 || cy < 0 || cx >= w || cy >= h || done[(size_t)cy * w + cx]) continue;
-        done[(size_t)cy * w + cx] = 1;
-        ImVec2 c0(a.x + cx * cell, a.y + cy * cell);
-        dl->AddRectFilled(c0, ImVec2(c0.x + cell - 1, c0.y + cell - 1), col, 1);
+        if (cx < 0 || cy < 0 || cx >= w || cy >= h || hit[(size_t)cy * w + cx]) continue;
+        hit[(size_t)cy * w + cx] = 1, n++;
     }
+    if (!n) return;
+    // grow each cell by about half the mean gap between them (the overworld: 1, a room of a few actors: up to 4)
+    int lo_x = w, hi_x = 0, lo_y = h, hi_y = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (hit[(size_t)y * w + x]) lo_x = std::min(lo_x, x), hi_x = std::max(hi_x, x), lo_y = std::min(lo_y, y), hi_y = std::max(hi_y, y);
+    float spread = (float)(hi_x - lo_x + 1) * (hi_y - lo_y + 1);
+    int grow = std::max(1, std::min(4, (int)(0.5f * sqrtf(spread / n) + 0.5f)));
+    land.assign((size_t)w * h, 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            if (!hit[(size_t)y * w + x]) continue;
+            for (int dy = -grow; dy <= grow; dy++)
+                for (int dx = -grow; dx <= grow; dx++) {
+                    int xx = x + dx, yy = y + dy;
+                    if (dx * dx + dy * dy <= grow * grow && xx >= 0 && yy >= 0 && xx < w && yy < h) land[(size_t)yy * w + xx] = 1;
+                }
+        }
+    auto at = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && land[(size_t)y * w + x]; };
+    for (int y = 0; y < h; y++) {  // (runs of cells as one rect: fewer draws, no seams)
+        for (int x = 0; x < w;) {
+            if (!at(x, y)) { x++; continue; }
+            int x0 = x;
+            while (at(x, y)) x++;
+            dl->AddRectFilled(ImVec2(a.x + x0 * cell, a.y + y * cell), ImVec2(a.x + x * cell, a.y + (y + 1) * cell), col);
+        }
+    }
+    for (int y = 0; y < h; y++)  // the coast
+        for (int x = 0; x < w; x++) {
+            if (!at(x, y)) continue;
+            float x0 = a.x + x * cell, y0 = a.y + y * cell, x1 = x0 + cell, y1 = y0 + cell;
+            if (!at(x - 1, y)) dl->AddLine(ImVec2(x0, y0), ImVec2(x0, y1), edge, 1.5f);
+            if (!at(x + 1, y)) dl->AddLine(ImVec2(x1, y0), ImVec2(x1, y1), edge, 1.5f);
+            if (!at(x, y - 1)) dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y0), edge, 1.5f);
+            if (!at(x, y + 1)) dl->AddLine(ImVec2(x0, y1), ImVec2(x1, y1), edge, 1.5f);
+        }
 }
 static void draw_dot(ImDrawList *dl, ImVec2 c, bool hot, bool lit) {
-    float r = hot ? 7 : lit ? 4.5f : 3;
+    float r = hot ? 7 : lit ? 5 : 3;
     if (hot) {
         float t = (float)ImGui::GetTime();
         dl->AddCircle(c, r + 4 + 2 * sinf(t * 4), IM_COL32(240, 196, 90, 200), 0, 2);
     }
-    dl->AddCircleFilled(c, r, hot ? IM_COL32(255, 214, 102, 255) : lit ? IM_COL32(236, 190, 84, 255) : IM_COL32(150, 140, 170, 200));
-    dl->AddCircle(c, r, IM_COL32(20, 18, 26, 255), 0, 1.5f);
+    dl->AddCircleFilled(c, r, hot ? IM_COL32(255, 214, 102, 255) : lit ? IM_COL32(244, 190, 72, 255) : IM_COL32(214, 222, 232, 160));
+    if (hot || lit) dl->AddCircle(c, r, IM_COL32(16, 14, 20, 255), 0, 1.5f);
 }
 
 // ---------- the tab ----------
@@ -372,7 +408,7 @@ static void draw_map(void) {
     ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + avail.x, p0.y + h);
     ImGui::Dummy(ImVec2(avail.x, h));
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, p1, IM_COL32(28, 25, 36, 255), 10);
+    dl->AddRectFilled(p0, p1, IM_COL32(16, 18, 26, 255), 10);
     if (!a) return;
     {  // under the map: what it shows
         char buf[64];
@@ -388,7 +424,10 @@ static void draw_map(void) {
     if (!g.npts) return;
     ImVec2 a0(p0.x + 6, p0.y + 6), a1(p1.x - 6, p1.y - 6);
     dl->PushClipRect(a0, a1, true);
-    const ImU32 shape = IM_COL32(92, 84, 116, 255), shape_lit = IM_COL32(138, 126, 170, 255);
+    float key_y = a1.y - fs - 8;
+    a1.y -= fs + 14;  // (room for the key under the map)
+    // land: a muted blue-green with a light coast, so the gold places stand out on it
+    const ImU32 shape = IM_COL32(52, 74, 84, 255), shape_lit = IM_COL32(74, 104, 116, 255), coast = IM_COL32(128, 168, 176, 255);
     // the overview: the rooms seen from above (or, a level of side passages only, from the side)
     bool any_top = false;  // (oside: the overview from the side - a level of side passages only)
     for (auto &r : g.rooms) any_top |= !r.second.side;
@@ -415,12 +454,12 @@ static void draw_map(void) {
         dl->AddRectFilled(lo, hi, fill, 3);
         dl->AddRect(lo, hi, edge, 3, 0, th);
     };
-    const ImU32 edge = IM_COL32(20, 18, 26, 255), gold = IM_COL32(240, 196, 90, 220);
+    const ImU32 edge = coast, gold = IM_COL32(240, 196, 90, 230);
     if (g.rooms.size() > 1) {
         for (auto &r : g.rooms)
             if (r.second.side == oside) room_box(ov, r.second, r.first == sel_room ? shape_lit : shape, r.first == sel_room ? gold : edge, r.first == sel_room ? 2.0f : 1.0f);
     } else {
-        draw_shape(dl, ov, a0, o1, g, -1, false, shape);
+        draw_shape(dl, ov, a0, o1, g, -1, false, shape, coast);
     }
     if (a->sec == SEC_OW)  // (the overworld: the other areas' places too, dim)
         for (auto &o : g_areas)
@@ -441,11 +480,21 @@ static void draw_map(void) {
         bounds(sel_room, rs, &u0, &u1, &v0, &v1);
         ImVec2 r0(a0.x, mid + 4);
         View rv = view_for(r0, a1, rs, u0, u1, v0, v1);
-        room_box(rv, g.rooms.at(sel_room), shape, edge, 1);
-        draw_shape(dl, rv, r0, a1, g, sel_room, false, shape_lit);
+        room_box(rv, g.rooms.at(sel_room), shape_lit, coast, 1.5f);  // (a room has too few actors for a shape)
         for (int pass = 0; pass < 2; pass++)
             for (auto &x : a->entries)
                 if (x.pos && x.room == sel_room && (&x == e) == (pass == 1)) draw_dot(dl, rv.at(x.x, x.y, x.z), &x == e, true);
+    }
+    {  // the key, bottom left: what the dots are
+        float x = a0.x + 10, y = key_y;
+        auto key = [&](bool lit, const char *what) {
+            draw_dot(dl, ImVec2(x + 5, y + fs / 2), false, lit);
+            x += 16;
+            dl->AddText(ImVec2(x, y), IM_COL32(200, 204, 214, 255), what);
+            x += ImGui::CalcTextSize(what).x + 20;
+        };
+        key(true, L("Places here"));
+        if (a->sec == SEC_OW) key(false, L("Other areas"));
     }
     dl->PopClipRect();
 }

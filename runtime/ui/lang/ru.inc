@@ -298,6 +298,7 @@
 {"How much damage each hit does, from half up to eight times normal.", "Сколько урона наносит каждый удар: от половины до восьмикратного."},
 {"One-hit KO", "С одного удара"},
 {"One hit and Link is down, no matter how many hearts he has.", "Один удар — и Линк повержен, сколько бы у него ни было сердец."},
+{"One hit and Zelda is down, no matter how many hearts she has.", "Один удар — и Зельда повержена, сколько бы у неё ни было сердец."},
 // runtime/ui/inventory_overlay.mm
 {"Doll", "Кукла"},
 {"Ribbon", "Бантик"},
