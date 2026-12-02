@@ -396,7 +396,7 @@ jobs:
         run: python tools/test_windows_logs.py
         env:
           LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
-      - name: Windows session log regression on D:
+      - name: Windows session log regression on drive D
         run: python tools/test_windows_logs.py  # (build/ on D:, ReFS on some runners: the alias has to hold there too)
       - name: SIMD rounding and host-state regression
         run: |
@@ -510,7 +510,7 @@ jobs:
         run: python tools/test_windows_logs.py
         env:
           LOG_TEST_DIR: C:\log-test  # (NTFS; the runner's D: may be ReFS)
-      - name: Windows session log regression on D:
+      - name: Windows session log regression on drive D
         run: python tools/test_windows_logs.py  # (build/ on D:, ReFS on some runners: the alias has to hold there too)
       - name: Vulkan synchronization failure regression
         run: python tools/test_vulkan_sync_errors.py
