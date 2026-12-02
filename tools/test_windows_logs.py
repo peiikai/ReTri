@@ -125,7 +125,10 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
     def session_lines(log):
         lines = log.read_text().splitlines()
         assert lines and lines[0] == f'[session] {log.name}', (log.name, lines)
-        return lines[1:]
+        return [line for line in lines[1:] if not line.startswith('[log] ')]  # (notes from the log code itself)
+
+    def stale(log):  # (the alias couldn't be pointed at this run: some ReFS volumes refuse both renames)
+        return b'[log] eowrecomp.log still names an older run' in log.read_bytes()
 
     # Filesystems and Windows timer resolutions can give simultaneous runs the
     # same creation time. Neither run may publish over the other one's log.
@@ -190,16 +193,16 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
             print(f'{f.name}: {f.stat().st_size} bytes, links {os.stat(f).st_nlink}, created {getattr(f.stat(), 'st_birthtime_ns', f.stat().st_ctime_ns)},'
                   f' first {lines[:1]}, last {lines[-1:]}, {notes}')
 
-    def rotation(environment, live_alias):
-        try: rotation_steps(environment, live_alias)
+    def rotation(environment):
+        try: rotation_steps(environment)
         except AssertionError:
             print('rotation failed under', {k: v for k, v in environment.items() if k.startswith('TEST_')}); listing()
             raise
 
-    def rotation_steps(environment, live_alias):
+    def rotation_steps(environment):
         live, live_log = held(environment)
         try:
-            if live_alias: assert (temporary/'eowrecomp.log').read_bytes() == live_log.read_bytes()
+            if not stale(live_log): assert (temporary/'eowrecomp.log').read_bytes() == live_log.read_bytes()
             for i in range(8):
                 newest = start(f'rotation-{i}', environment); finish(newest)
             assert live_log.exists(), 'Pruning removed a running session'
@@ -215,13 +218,14 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
         finally:
             if live.poll() is None: release(live, live_log)
 
-    rotation(env, True)
-    # Some ReFS volumes refuse MoveFileEx's replace while the alias links to an open log: the POSIX rename keeps it
-    # live. Without that either, the newest run copies its log there on exit, and older exits still leave it alone.
+    rotation(env)
+    # Some ReFS volumes refuse MoveFileEx's replace while the alias links to an open log (error 5): the POSIX rename
+    # keeps it live. Where that is refused too (error 50 on a GitHub runner's D:), the newest run copies its log there
+    # on exit, and older exits still leave it alone.
     locked_env = env | {'TEST_ALIAS_LOCKED':'1'}
-    rotation(locked_env, True)
+    rotation(locked_env)
     stale_env = locked_env | {'TEST_RENAME_LOCKED':'1'}
-    rotation(stale_env, False)
+    rotation(stale_env)
     # (with an old creation time, as NTFS name tunneling can give it: launch order is the stamp in the name)
     handoff = start('handoff', stale_env | {'TEST_LOG_TIME_COLLISION':'1'}); finish(handoff)
     handoff_log, = temporary.glob(f'eowrecomp-backup-*-{handoff.pid}.log')
