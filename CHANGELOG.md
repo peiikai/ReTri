@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Less stutter the first time some places and effects show: 80 more shader variants from players' logs are
+  built on the start screen.
 - NVIDIA RTX 50 (driver 621.40): the Gerudo boss's spinning attack no longer crashes the game (#169). A
   shader effect in that attack made the driver reset the graphics card. Found and fixed by @WhiteBison1111.
 - Vulkan: when the graphics card resets (device lost), the error now says the graphics driver stopped responding,
