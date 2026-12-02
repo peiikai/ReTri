@@ -24,6 +24,18 @@ static BOOL hard_link(const char *link, const char *source, LPSECURITY_ATTRIBUTE
     return CreateHardLinkA(link, source, security);
 }
 #define CreateHardLinkA hard_link
+// ReFS: replacing eowrecomp.log while it links to an open session log fails. TEST_RENAME_LOCKED also refuses the
+// POSIX-semantics rename, leaving only the copy on exit.
+static BOOL move_file(const char *from, const char *to, DWORD flags) {
+    if (getenv("TEST_ALIAS_LOCKED") && (flags & MOVEFILE_REPLACE_EXISTING)) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+    return MoveFileExA(from, to, flags);
+}
+#define MoveFileExA move_file
+static BOOL set_info(HANDLE file, FILE_INFO_BY_HANDLE_CLASS type, void *info, DWORD size) {
+    if (getenv("TEST_RENAME_LOCKED") && type == (FILE_INFO_BY_HANDLE_CLASS)22) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+    return SetFileInformationByHandle(file, type, info, size);
+}
+#define SetFileInformationByHandle set_info
 static HANDLE create_file(const char *path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
                           DWORD disposition, DWORD flags, HANDLE template) {
     bool collision = disposition == CREATE_NEW && getenv("TEST_LOG_TIME_COLLISION");
@@ -166,21 +178,35 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
         Path(str(path)+'.done').touch()
         finish(process)
 
-    live, live_log = held()
-    try:
-        assert (temporary/'eowrecomp.log').read_bytes() == live_log.read_bytes()
-        for i in range(8):
-            newest = start(f'rotation-{i}'); finish(newest)
-        assert live_log.exists(), 'Pruning removed a running session'
-        latest = (temporary/'eowrecomp.log').read_bytes()
-        assert b'rotation-7' in latest
-        release(live, live_log)
-        assert (temporary/'eowrecomp.log').read_bytes() == latest, 'Older exit replaced the latest run'
-        finish(start('prune-completed'))
-        assert len(list(temporary.glob('eowrecomp-backup-*.log'))) == 5
-        assert not live_log.exists()
-    finally:
-        if live.poll() is None: release(live, live_log)
+    def rotation(environment, live_alias):
+        live, live_log = held(environment)
+        try:
+            if live_alias: assert (temporary/'eowrecomp.log').read_bytes() == live_log.read_bytes()
+            for i in range(8):
+                newest = start(f'rotation-{i}', environment); finish(newest)
+            assert live_log.exists(), 'Pruning removed a running session'
+            latest = (temporary/'eowrecomp.log').read_bytes()
+            assert b'rotation-7' in latest
+            release(live, live_log)
+            assert (temporary/'eowrecomp.log').read_bytes() == latest, 'Older exit replaced the latest run'
+            finish(start('prune-completed', environment))
+            assert len(list(temporary.glob('eowrecomp-backup-*.log'))) == 5
+            assert not live_log.exists()
+            for log in temporary.glob('eowrecomp-backup-*.log'): session_lines(log)  # (none written through the alias)
+            assert not list(temporary.glob('*.tmp'))
+        finally:
+            if live.poll() is None: release(live, live_log)
+
+    rotation(env, True)
+    # ReFS (a Dev Drive) refuses MoveFileEx's replace while the alias links to an open log: the POSIX rename keeps it
+    # live. Without that either, the newest run copies its log there on exit, and older exits still leave it alone.
+    locked_env = env | {'TEST_ALIAS_LOCKED':'1'}
+    rotation(locked_env, True)
+    stale_env = locked_env | {'TEST_RENAME_LOCKED':'1'}
+    rotation(stale_env, False)
+    handoff = start('handoff', stale_env); finish(handoff)
+    handoff_log, = temporary.glob(f'eowrecomp-backup-*-{handoff.pid}.log')
+    assert (temporary/'eowrecomp.log').read_bytes() == handoff_log.read_bytes(), 'Relaunched game left the alias stale'
 
     # FAT/exFAT fallback copies on exit and still chooses by launch order.
     fallback_env = env | {'TEST_NO_HARDLINK':'1', 'TEST_LOG_TIME_COLLISION':'1'}
@@ -219,4 +245,4 @@ with tempfile.TemporaryDirectory(prefix='windows-logs-', dir=build) as directory
     before = set(temporary.glob('*.log'))
     assert finish(start('console', env | {'RECOMPLAUNCHER': '0'})) == (b'stdout:console\r\n', b'stderr:console\r\n')
     assert set(temporary.glob('*.log')) == before
-print('PASS: RecompLauncher log and stream, independent/relaunched writers, live latest log, five backups, active-session protection, exit ordering, fallback, other logs untouched')
+print('PASS: RecompLauncher log and stream, independent/relaunched writers, live latest log, five backups, active-session protection, exit ordering, ReFS alias replace and stale copy, fallback, other logs untouched')
