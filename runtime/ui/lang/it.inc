@@ -223,7 +223,6 @@
 {"How strong the vibration is.", "Quanto è forte la vibrazione."},
 {"Controller light", "Luce del controller"},
 {"The light bar shows Link's health.", "La barra luminosa mostra la salute di Link."},
-{"The light bar shows Zelda's health.", "La barra luminosa mostra la salute di Zelda."},
 {"Nintendo", "Nintendo"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},
