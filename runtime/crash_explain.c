@@ -34,6 +34,9 @@ void rt_crash_fault(const char *what, uint64_t fa, uint64_t pc) {
 }
 
 static bool has(const char *s) { return strstr(g_line, s) != NULL; }
+// The driver reset the GPU (VK_ERROR_DEVICE_LOST, -4): from the present (record.c), a fence wait (exec.c) or any
+// VK_CHECK (vk.h). Issue #169 showed the generic "stopped because of an error" for it.
+static bool device_lost(void) { return has("device lost") || has("failed: -4 ("); }
 
 
 const char *rt_host_fn_name(uint64_t pc, uint64_t *offset);  // runtime/dispatch.c: inside the game code?
@@ -67,7 +70,7 @@ static bool in_gpu_driver(uint64_t pc) {
 }
 
 // The error is the graphics driver's: it crashed, or Vulkan failed (Android's driver error dialog: platform/linux.c)
-bool rt_fatal_is_driver(void) { return in_gpu_driver(g_pc) || has("VK_") || has("Vulkan"); }
+bool rt_fatal_is_driver(void) { return in_gpu_driver(g_pc) || has("VK_") || has("Vulkan") || device_lost(); }
 
 void rt_crash_explain(char *out, size_t n, const char *log_path) {
     static const char *const report = "Please report it as a GitHub issue and attach the log file below. "
@@ -112,7 +115,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
                                                                          // unwind; runtime/hle/warp.c rt_cxa_throw)
         snprintf(head, sizeof head, "The game ran into an error it couldn't recover from");
         snprintf(what, sizeof what, "This is a bug in ReTri, not a problem with your game files or PC. %s", report);
-    } else if (has("GPU did not finish")) {  // (runtime/nvn/vulkan/exec.c: the GPU hung)
+    } else if (has("GPU did not finish") || device_lost()) {  // (runtime/nvn/vulkan/exec.c: the GPU hung or faulted)
         snprintf(head, sizeof head, "Your graphics driver stopped responding");
 #ifdef __ANDROID__
         extern bool vk_qualcomm_driver(void);  // runtime/nvn/vulkan/device.c

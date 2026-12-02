@@ -83,6 +83,21 @@ int main(void) {
     driver_crash("C:\\Users\\Rigdon\\ReTri\\extracted\\eowgame.dll", dialog, sizeof dialog);
     if (strncmp(dialog, "The game crashed", 16)) fails++, printf("FAIL one version: \"%.40s\"\n", dialog);
     g_version = NULL;
+    // a GPU reset (#169): the driver dialog, not the generic one
+    static const char *const lost[] = {"vkQueuePresentKHR: device lost\n", "vkWaitSemaphores: -4 (device lost)\n",
+                                       "vkQueueSubmit2(g_vk.queue, 1, &si, fence) failed: -4 (exec.c:300)\n"};
+    for (size_t i = 0; i < sizeof lost / sizeof *lost; i++) {
+        g_line[0] = 0, g_pc = 0;
+        rt_fatal_msg("%s", lost[i]);
+        rt_crash_explain(dialog, sizeof dialog, NULL);
+        if (strncmp(dialog, "Your graphics driver stopped responding", 39) || !rt_fatal_is_driver())
+            fails++, printf("FAIL device lost (%s): \"%.40s\"\n", lost[i], dialog);
+    }
+    g_line[0] = 0, g_pc = 0;  // (another VK_CHECK error is not a reset)
+    rt_fatal_msg("vkCreateBuffer(g_vk.dev, &bi, NULL, &b) failed: -2 (exec.c:300)\n");
+    rt_crash_explain(dialog, sizeof dialog, NULL);
+    if (!strncmp(dialog, "Your graphics driver stopped responding", 39))
+        fails++, printf("FAIL out of memory taken for a reset\n");
     printf("%s\n", fails ? "crash explain: FAILED" : "crash explain: all passed");
     return fails != 0;
 }
