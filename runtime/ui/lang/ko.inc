@@ -230,6 +230,7 @@
 {"How strong the vibration is.", "진동의 세기입니다."},
 {"Controller light", "컨트롤러 라이트"},
 {"The light bar shows Link's health.", "라이트 바에 링크의 하트 상태가 표시됩니다."},
+{"The light bar shows Zelda's health.", "라이트 바가 젤다의 하트를 보여줍니다."},
 {"Nintendo", "Nintendo"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},

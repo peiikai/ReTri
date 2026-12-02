@@ -230,6 +230,7 @@
 {"How strong the vibration is.", "振動の強さ。"},
 {"Controller light", "コントローラーのライト"},
 {"The light bar shows Link's health.", "ライトバーでリンクのハートの残りを表示します。"},
+{"The light bar shows Zelda's health.", "ライトバーがゼルダのハートの残りを表します。"},
 {"Nintendo", "Nintendo"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},

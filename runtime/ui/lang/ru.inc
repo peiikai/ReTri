@@ -230,6 +230,7 @@
 {"How strong the vibration is.", "Насколько сильно вибрирует контроллер."},
 {"Controller light", "Подсветка"},
 {"The light bar shows Link's health.", "Световая панель показывает здоровье Линка."},
+{"The light bar shows Zelda's health.", "Световая панель показывает здоровье Зельды."},
 {"Nintendo", "Nintendo"},
 {"Xbox", "Xbox"},
 {"PlayStation", "PlayStation"},
