@@ -24,9 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   overworld's leaves, grass, sand, water, fences, walls and houses. Colors change live, shading kept.
 - "Text speed" setting (General tab): Normal (the game's own, default), Fast or Instant message text. Each message
   still waits for your button press. From LAS Recomp.
-- "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, map and item buttons can sit at the
-  screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default). Phones and tablets now
-  follow it too, with At edges as their default. From LAS Recomp.
+- "HUD" setting (General tab): on windows wider or taller than 16:9 the hearts, energy gauge, D-pad icons, map and
+  item buttons can sit at the screen's edges (At edges) instead of in the centred 16:9 area (Centered, the default).
+  Phones and tablets now follow it too, with At edges as their default. From LAS Recomp.
 - Mirror mode (Gameplay tab, from LAS Recomp): the world is shown mirrored left to right, and the stick follows it.
   The HUD, text and menus read as normal; the D-pad shortcuts stay where they are.
 - Difficulty settings (Gameplay tab), as in LAS Recomp: Damage taken (half up to 8x) and One-hit KO. Healing is
