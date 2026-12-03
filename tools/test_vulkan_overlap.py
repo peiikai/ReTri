@@ -708,7 +708,7 @@ int main(int argc, char **argv) {
     uint64_t x2 = snap_storage(X, 2048, true);
     const uint8_t *m2 = (const uint8_t *)(uintptr_t)x2;
     assert(x2 != x1 && m2[10] == 9 && m2[20] == 3 && m2[30] == 4 && m2[100] == 2 && m2[0] == 1);
-    assert(!memcmp((void *)(uintptr_t)ex->pristine, x, 2048));
+    assert(x[10] == 9 && !memcmp((void *)(uintptr_t)ex->pristine, x, 2048));  // (the GPU's byte in the original too)
     // 8c2. a copy released after 10 s unused: the GPU's bytes in it go back into the original first (#152), but only
     // once the GPU is done with it
     ((uint8_t *)(uintptr_t)x2)[70] = 6;  // the GPU writes byte 70 of the copy
@@ -784,7 +784,7 @@ int main(int argc, char **argv) {
     frame++;
     assert(snap_storage(Y, 2048, true) == y1 && waited == 30);  // (its old copy, the GPU done with it)
     const uint8_t *yc = (const uint8_t *)(uintptr_t)y1, *yp = (const uint8_t *)(uintptr_t)rs_tab[yi].pristine;
-    assert(yc[40] == 7 && yc[50] == 4 && yc[0] == 9 && yp[50] == 4 && yp[40] == 3);
+    assert(yc[40] == 7 && yc[50] == 4 && yc[0] == 9 && yp[50] == 4 && yp[40] == 7 && y[40] == 7);
     assert(snap_storage(Y, 2048, false) == y1);  // (the frame's draw: the same copy)
     frame++;
     y[60] = 5;
@@ -814,6 +814,26 @@ int main(int argc, char **argv) {
     completed = pseq - 1, issued = pseq, pending = pseq + 1, waited = 0;
     frame++;
     assert(snap_storage(PQ, 1024, false) != PQ && waited == pseq);  // (a draw reads it: copied, after the dispatch ran)
+    // 8i. the CPU resets a byte the GPU changed to the value the original held before (#152: the grass state after a
+    // teleport back): the reset takes - the GPU's byte went into the original and the pristine image at the remake
+    completed = issued = pending - 1;
+    frame++;
+    uint64_t ZR = HEAP_BASE + (6ull << 20) + 65536 + 24576;
+    uint8_t *zr = heap_mem + (ZR - HEAP_BASE);
+    memset(zr, 1, 2048);
+    assert(snap_storage(ZR, 2048, true) != ZR);  // (the probe)
+    frame++;
+    zr[0] = 2;
+    uint64_t z1 = snap_storage(ZR, 2048, true);  // (the CPU wrote it: a copy)
+    ((uint8_t *)(uintptr_t)z1)[40] = 7;          // the GPU cuts the grass: byte 40
+    frame++;
+    zr[0] = 3;                                    // the CPU's other write: a remake, the GPU's byte kept
+    uint64_t z2 = snap_storage(ZR, 2048, true);
+    assert(z2 != ZR && ((const uint8_t *)(uintptr_t)z2)[40] == 7 && zr[40] == 7);
+    frame++;
+    zr[40] = 1;                                   // the level reloads: the CPU resets byte 40 as it was first
+    uint64_t z3 = snap_storage(ZR, 2048, true);
+    assert(z3 != ZR && ((const uint8_t *)(uintptr_t)z3)[40] == 1 && ((const uint8_t *)(uintptr_t)z3)[0] == 3);
     // 9. the game grows its heap into the ring: off, everything in place from then on
     heap_size = snap_base + 4096;
     assert(snap_storage(A, 32640, true) == A && snap_state == 0 && snap_ring_end() == 0);
@@ -823,7 +843,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands
