@@ -2999,6 +2999,16 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t need = (e->size * (keep ? 2 : 1) + 255) & ~255ull;
     uint64_t old = e->copy, old_p = e->pristine;
+    // The merge reads the old copy: the GPU done with it first (its last bind's submission, waited for if committed;
+    // not yet, the old copy as it is) - read while the previous frame's dispatch still wrote it, the GPU's state went
+    // one frame back for good (#152, vulkan/exec.c rs_remake)
+    if (keep && old && old_p && !rs_seq_done(rs_last_seq)) {
+        pthread_mutex_lock(&cb_lock);
+        bool committed = rs_last_seq <= submit_seq;
+        pthread_mutex_unlock(&cb_lock);
+        if (!committed) return old;
+        renderer_wait_seq_now(rs_last_seq);
+    }
     uint64_t at = ring_take(need, e);
     if (!at) return rs_remake_in_place(e, h);
     if (keep && old && old_p && rs_merge_gpu(e, old, old_p)) h = range_hash(e->addr, e->size);
