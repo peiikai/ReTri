@@ -3387,6 +3387,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     uint64_t old = e->copy, old_p = e->pristine;
     uint64_t at = ring_take((e->size * (keep ? 2 : 1) + 255) & ~255ull);
     if (!at) return 0;
+    if (keep && old && old_p && heap_noncoherent()) plat_cache_op(old, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
     if (keep && old && old_p && rs_merge_gpu(e, old, old_p)) h = range_hash(e->addr, e->size);
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
@@ -3444,10 +3445,19 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
 // yet: the original, for every binder this frame (place_frame).
 // The first copy of a range a dispatch wrote in place takes the GPU's writes too: made once its last bind's
 // submission is done (waited for if queued), not from the original's bytes before them.
+// A remade copy with the GPU's state merges the old copy (rs_copy_make), so the GPU must be done with it too: read
+// while the previous frame's dispatch was still writing it, the merge took the GPU's state from a frame before, and
+// the late writes landed in a copy no longer used - the GPU's state one frame back for good (#152: the big trees and
+// their shadows blinking on the first walk past the castle, where the CPU keeps writing those buffers as the area
+// streams in; with the snapshots off it was fine). Still being recorded: the old copy as it is, the CPU's changes
+// waiting for the next frame (as with a full ring below).
 static uint64_t rs_remake(RangeState *e, uint64_t h, uint64_t last, uint64_t f) {
-    if (!e->copy && e->cs_bound && last > vk_completed_seq() && last <= renderer_issued_seq()) {
-        wait_why = "storage snapshot (first copy)";
-        vk_wait_seq(last);
+    if (e->cs_bound && (!e->copy || e->pristine) && last > vk_completed_seq()) {
+        if (last > renderer_issued_seq()) { if (e->copy) return e->copy; }
+        else {
+            wait_why = e->copy ? "storage snapshot (remake)" : "storage snapshot (first copy)";
+            vk_wait_seq(last);
+        }
     }
     uint64_t c = rs_copy_make(e, h);
     if (c) return c;

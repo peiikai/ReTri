@@ -197,6 +197,7 @@ static uint64_t vk_pending_seq(void) { return pending; }
 static uint64_t renderer_issued_seq(void) { return issued; }
 static const char *wait_why;
 static void vk_wait_seq(uint64_t seq) { assert(seq <= issued); waited = seq; completed = seq; }
+static void gpu_idle(void) { completed = issued = pending; pending++; }  // (the frames before done on the GPU: a remake merges its old copy without a wait)
 static int pool_flags = 4;  // CPU_CACHED
 int nvn_pool_flags_at(uint64_t addr) { (void)addr; return pool_flags; }
 static uint64_t frame = 10;
@@ -231,26 +232,26 @@ static void watch_tests(void) {
     unsigned l = looks;
     assert(snap_storage(A, 32640, true) == A && rs_tab[0].mode == RS_PLACE && rs_tab[0].wgen && looks == l + 1);
     assert(snap_storage(A, 32640, true) == A && looks == l + 1);  // (again this frame: no look)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(A, 32640, true) == A && looks == l + 2);  // no CPU write: in place
     // W2. the CPU writes into it: one write is noted (an initialisation stays in place); writes that keep coming
     //     (within 8 frames) make it a copy for good, kept while unchanged
     cpu_wrote(A + 100);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(A, 32640, true) == A && rs_tab[0].mode == RS_PLACE);
     cpu_wrote(A + 200);
-    frame++;
+    frame++, gpu_idle();
     uint64_t a1 = snap_storage(A, 32640, true);
     assert(a1 != A && in_ring(a1) && rs_tab[0].mode == RS_COPY && !memcmp((void *)(uintptr_t)a1, heap_mem + 0x1000, 32640));
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(A, 32640, true) == a1);
     // W3. a level change or 10 s unused never demotes a copied range; a data change refreshes it
     level = "Dungeon";
-    frame += 601;  // (unused 10 s: its copy is released and made again - still a copy)
+    frame += 601, gpu_idle();  // (unused 10 s: its copy is released and made again - still a copy)
     uint64_t a1b = snap_storage(A, 32640, true);
     assert(a1b != A && in_ring(a1b) && rs_tab[0].mode == RS_COPY);
     heap_mem[0x1000 + 3] ^= 1;
-    frame++;
+    frame++, gpu_idle();
     uint64_t a2 = snap_storage(A, 32640, true);
     assert(a2 != a1b && rs_tab[0].mode == RS_COPY && !memcmp((void *)(uintptr_t)a2, heap_mem + 0x1000, 32640));
     // W4. an in-place tracked range stays in place over a level change (no hash probe, no copy); a GPU write (no
@@ -258,79 +259,79 @@ static void watch_tests(void) {
     assert(snap_storage(C, 2048, true) == C && rs_tab[1].mode == RS_PLACE);
     heap_mem[0x40000 + 9] = 0x42;  // (the GPU wrote: the tracking doesn't see it)
     level = "Beach";
-    frame += 601;
+    frame += 601, gpu_idle();
     assert(snap_storage(C, 2048, true) == C && rs_tab[1].mode == RS_PLACE);
     // W5. two ranges on one page (the light lists): a CPU write into one marks both - from their third look on (a
     //     store on a shared page: the first two looks leave the GPU's first writes time to show)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(B, 2048, true) == B && snap_storage(B2, 2048, true) == B2);
     cpu_wrote(B2 + 8);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(B, 2048, true) == B && snap_storage(B2, 2048, true) == B2 && rs_tab[2].mode == RS_PLACE);  // (not even noted)
     cpu_wrote(B2 + 16);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(B, 2048, true) == B && snap_storage(B2, 2048, true) == B2);  // (noted)
     cpu_wrote(B2 + 32);
-    frame++;
+    frame++, gpu_idle();
     uint64_t b1 = snap_storage(B, 2048, true), b2 = snap_storage(B2, 2048, true);
     assert(b1 != B && b2 != B2 && rs_tab[2].mode == RS_COPY && rs_tab[3].mode == RS_COPY);
     // W6. a write before the range is first seen is consumed by the first look: not a reason to copy
     cpu_wrote(D + 8);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(D, 2048, true) == D && rs_tab[4].mode == RS_PLACE);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(D, 2048, true) == D && rs_tab[4].mode == RS_PLACE);
     // W7. a draw's storage read of a tracked in-place range: a copy for good, as without the watch
     uint64_t E = HEAP_BASE + 0x80000;
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(E, 2048, true) == E);
-    frame++;
+    frame++, gpu_idle();
     uint64_t e1 = snap_storage(E, 2048, false);
     assert(e1 != E && rs_tab[5].mode == RS_COPY && rs_tab[5].draw_bound);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(E, 2048, true) == e1);
     // W8. another looker (the vertex cache) consuming the OS bits first doesn't hide the write: the generations carry it
     uint64_t F = HEAP_BASE + 0xA0000;
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(F, 2048, true) == F);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(F, 2048, true) == F);  // (its second look: from the third on, a store on its shared page counts)
     uint32_t g;
     for (int i = 0; i < 2; i++) {  // (written in two frames, someone else looking first each time)
         cpu_wrote(F + 4);
         assert(pages_cpu_written(F, 4096, 0, &g) == 1);  // (the bits are reset, the page stamped)
-        frame++;
+        frame++, gpu_idle();
         uint64_t fc = snap_storage(F, 2048, true);
         assert(i == 0 ? fc == F : (fc != F && rs_tab[6].mode == RS_COPY));
     }
     // W9. BowWow's skinning output (22048 bytes, a GPU output the CPU reads back) whose last page holds the dispatch's
     //     12-byte parameter blocks, which the CPU rewrites every frame: the output stays in place, the params are copied
     uint64_t S = HEAP_BASE + 0xC0000, P = S + 22048 + 0x40;  // (P on S's last page)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(S, 22048, true) == S && snap_storage(P, 12, true) == P);
     for (int i = 0; i < 4; i++) {
         cpu_wrote(P);
-        frame++;
+        frame++, gpu_idle();
         uint64_t sp = snap_storage(P, 12, true);
         assert(snap_storage(S, 22048, true) == S && rs_tab[7].mode == RS_PLACE);  // (never the output)
         if (i >= 1) assert(sp != P && rs_tab[8].mode == RS_COPY);              // (the params: written every frame)
     }
     cpu_wrote(S + 8);  // a write on one of the output's own pages, then another: that is the CPU's - copied
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(S, 22048, true) == S);
     cpu_wrote(S + 8);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(S, 22048, true) != S && rs_tab[7].mode == RS_COPY);
     // W10. a single write (an initialisation) leaves a range in place, also after many frames
     uint64_t I = HEAP_BASE + 0x100000;
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(I, 4096, true) == I);
     cpu_wrote(I);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(I, 4096, true) == I);
     for (int i = 0; i < 20; i++) { frame++; assert(snap_storage(I, 4096, true) == I && rs_tab[9].mode == RS_PLACE); }
     cpu_wrote(I);  // (a lone write 21 frames later: still not a rewrite)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(I, 4096, true) == I && rs_tab[9].mode == RS_PLACE);
     // W11 (#355). BowWow's skinning outputs as the first Linux log laid them out: eight 22048-byte outputs 224 bytes
     //     apart, then (992 bytes on) four 3104-byte ones 224 bytes apart, which the GPU writes every frame, with
@@ -340,7 +341,7 @@ static void watch_tests(void) {
     uint64_t X = HEAP_BASE + 0x200000, O[8], T[4];
     for (int i = 0; i < 8; i++) O[i] = X + 0x700 + (uint64_t)i * 0x5700;
     for (int i = 0; i < 4; i++) T[i] = X + 0x2c800 + (uint64_t)i * 0xd00;
-    frame++;
+    frame++, gpu_idle();
     for (int i = 0; i < 8; i++) assert(snap_storage(O[i], 22048, true) == O[i]);
     for (int i = 0; i < 4; i++) assert(snap_storage(T[i], 3104, true) == T[i]);
     for (int f = 0; f < 6; f++) {
@@ -351,7 +352,7 @@ static void watch_tests(void) {
             for (int i = 0; i < 8; i++) gpu_wrote(O[i], 22048);
             for (int i = 0; i < 4; i++) gpu_wrote(T[i], 3104);
         }
-        frame++;
+        frame++, gpu_idle();
         for (int i = 0; i < 8; i++) assert(snap_storage(O[i], 22048, true) == O[i]);
         for (int i = 0; i < 4; i++) assert(snap_storage(T[i], 3104, true) == T[i]);
     }
@@ -364,12 +365,12 @@ static void watch_tests(void) {
     for (uint64_t off = 0; off < 0x1000; off += 0x300) {
         uint64_t L = HEAP_BASE + 0x300000 + off / 0x300 * 0x20000 + off, R[4] = {L, L + 0x8000, L + 0x10000, L + 0x10800};
         const uint64_t Z[4] = {32640, 32640, 2040, 2040};
-        frame++;
+        frame++, gpu_idle();
         for (int i = 0; i < 4; i++) assert(snap_storage(R[i], Z[i], true) == R[i]);
         for (int f = 0; f < 3; f++) {  // (every frame: the small lists' shared page counts from their third look)
             for (uint64_t p = L; p < L + 0x10800 + 2040; p += 1024) cpu_wrote(p);
             gpu_wrote(R[2], 2040);  // (the exposure program writes the list too: never taken for an output, its page is never clean)
-            frame++;
+            frame++, gpu_idle();
             for (int i = 0; i < 4; i++) snap_storage(R[i], Z[i], true);
         }
         for (int i = 0; i < 4; i++) assert(snap_storage(R[i], Z[i], true) != R[i]);
@@ -382,7 +383,7 @@ static void watch_tests(void) {
     //     the GPU doesn't (an input: a bone palette) is still copied.
     uint64_t K = HEAP_BASE + 0x400000 - 0xf0000;
     const uint64_t t13[6] = {0xf8500, 0xf9d00, 0xfb500, 0xfcd00, 0xfe500, 0xffd00}, o13[2] = {0x123500, 0x187700}, d13[3] = {0x11b500, 0x17f700, 0x101500};
-    frame++;
+    frame++, gpu_idle();
     for (int i = 0; i < 6; i++) assert(snap_storage(K + t13[i], 3104, true) == K + t13[i]);
     for (int i = 0; i < 2; i++) assert(snap_storage(K + o13[i], 22048, true) == K + o13[i]);
     for (int i = 0; i < 3; i++) assert(snap_storage(K + d13[i], 32768, false) != K + d13[i]);
@@ -396,7 +397,7 @@ static void watch_tests(void) {
             for (int i = 0; i < 6; i++) gpu_wrote(K + t13[i], 3104);
             for (int i = 0; i < 2; i++) gpu_wrote(K + o13[i], 22048);
         }
-        frame++;
+        frame++, gpu_idle();
         for (int i = 0; i < 6; i++) assert(snap_storage(K + t13[i], 3104, true) == K + t13[i]);
         for (int i = 0; i < 2; i++) assert(snap_storage(K + o13[i], 22048, true) == K + o13[i]);
         for (int i = 0; i < 3; i++) assert(snap_storage(K + d13[i], 32768, false) != K + d13[i]);
@@ -407,25 +408,25 @@ static void watch_tests(void) {
     //     look saw clean. Asked again after the hash, it is the CPU's: the part is not taken for a GPU output, and the
     //     store counts at the next look (with a second one, a copy).
     uint64_t Q = HEAP_BASE + 0x600000 + 0x700;
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(Q, 22048, true) == Q);
     int qi = -1;
     for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == Q) qi = i;
     for (int f = 0; f < 3; f++) { frame++; assert(snap_storage(Q, 22048, true) == Q); }  // (past the new-range looks)
     race_at = Q, race_size = 22048, race_poke = Q + 0x1000;  // (its inner pages, in the hashed first 4 KB)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(Q, 22048, true) == Q && !race_at && rs_tab[qi].gpu_parts == 0);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(Q, 22048, true) == Q && rs_tab[qi].gpu_parts == 0);  // (the raced store, seen at this look: noted)
     cpu_wrote(Q + 0x1000);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(Q, 22048, true) != Q && rs_tab[qi].mode == RS_COPY);  // (another: writes that keep coming)
     // W15 (review): learning starts again when a range comes back after more than 8 frames, or on a new level - the
     //     heap there may hold a CPU input now. A 3104-byte range learned GPU-written, unbound 20 frames, then written by
     //     the CPU on a shared page every frame and no longer by the GPU: copied. Same after a level change.
     for (int v = 0; v < 2; v++) {
         uint64_t U = HEAP_BASE + 0x620000 + (uint64_t)v * 0x10000 + 0x500;
-        frame++;
+        frame++, gpu_idle();
         assert(snap_storage(U, 3104, true) == U);
         int ui = -1;
         for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == U) ui = i;
@@ -438,14 +439,14 @@ static void watch_tests(void) {
     // W16 (review): GPU-written parts are learned one by one. A range whose first page part the GPU writes (a counter)
     //     and whose last page the CPU writes is copied: only the first part's page is excused.
     uint64_t V = HEAP_BASE + 0x660000 + 0x800;
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(V, 0x3000, true) == V);
     int vi = -1;
     for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == V) vi = i;
     for (int f = 0; f < 6; f++) {
         heap_mem[V - HEAP_BASE + 8]++;  // (the GPU: its first page part)
         cpu_wrote(V + 0x2f00);          // (the CPU: its last page)
-        frame++;
+        frame++, gpu_idle();
         got = snap_storage(V, 0x3000, true);
     }
     assert(rs_tab[vi].gpu_parts == 1 && got != V && rs_tab[vi].mode == RS_COPY);
@@ -467,7 +468,7 @@ static void watch_tests(void) {
     uint64_t Y = HEAP_BASE + 0x700000;
     const uint64_t so[3] = {Y + 0x740, Y + 0x2800, Y + 0x4500}, sz[3] = {64, 160, 3104};
     uint64_t PAL = Y + 0x6400;
-    frame++;
+    frame++, gpu_idle();
     snap_slot_class = 1;
     for (int i = 0; i < 3; i++) assert(snap_storage(so[i], sz[i], true) == so[i]);
     snap_slot_class = 0;
@@ -475,7 +476,7 @@ static void watch_tests(void) {
     for (int f = 0; f < 6; f++) {
         for (uint64_t pg = Y; pg < Y + 0x8000; pg += 4096) cpu_wrote(pg + 0x10);  // (every page of the block, outside the ranges)
         cpu_wrote(PAL + 0x40);
-        frame++;
+        frame++, gpu_idle();
         snap_slot_class = 1;
         for (int i = 0; i < 3; i++) assert(snap_storage(so[i], sz[i], true) == so[i]);
         snap_slot_class = 0;
@@ -485,7 +486,7 @@ static void watch_tests(void) {
     snap_slot_class = -1;
     // A written range the CPU stores into on a page wholly its own is the CPU's too: copied (with a second store)
     uint64_t WO = HEAP_BASE + 0x720000 + 0x700;
-    frame++;
+    frame++, gpu_idle();
     snap_slot_class = 1;
     assert(snap_storage(WO, 22048, true) == WO);
     for (int f = 0; f < 2; f++) { cpu_wrote(WO + 0x1000); frame++; got = snap_storage(WO, 22048, true); }
@@ -495,12 +496,12 @@ static void watch_tests(void) {
     for (uint64_t off = 0; off < 0x1000; off += 0x300) {
         uint64_t L = HEAP_BASE + 0x740000 + off / 0x300 * 0x20000 + off, R[4] = {L, L + 0x8000, L + 0x10000, L + 0x10800};
         const uint64_t Z[4] = {32640, 32640, 2040, 2040};
-        frame++;
+        frame++, gpu_idle();
         for (int i = 0; i < 4; i++) { snap_slot_class = i < 2 ? 0 : 1; assert(snap_storage(R[i], Z[i], true) == R[i]); }
         for (int f = 0; f < 4; f++) {  // (the big lists copied for their own pages first, the small ones a frame or two later: #463)
             for (uint64_t pg = L; pg < L + 0x10800 + 2040; pg += 1024) cpu_wrote(pg);
             gpu_wrote(R[2], 2040);
-            frame++;
+            frame++, gpu_idle();
             for (int i = 0; i < 4; i++) { snap_slot_class = i < 2 ? 0 : 1; snap_storage(R[i], Z[i], true); }
         }
         for (int i = 0; i < 4; i++) { snap_slot_class = i < 2 ? 0 : 1; assert(snap_storage(R[i], Z[i], true) != R[i]); }
@@ -512,7 +513,7 @@ static void watch_tests(void) {
     for (int cls = -1; cls <= 1; cls++) {
         uint64_t G = HEAP_BASE + 0x780000 + (uint64_t)(cls + 1) * 0x10000;
         snap_slot_class = cls;
-        frame++;
+        frame++, gpu_idle();
         assert(snap_storage(G, 8192, true) == G);
         int n = 0;
         for (got = G; got == G && n < 40; n++) { cpu_wrote(G + 0x1000); frame++; got = snap_storage(G, 8192, true); }
@@ -550,22 +551,22 @@ int main(int argc, char **argv) {
     assert(c1 != A && in_ring(c1) && !memcmp((void *)(uintptr_t)c1, a, 32640) && nrs == 1 && stat_snap_copies == 1);
     assert(snap_storage(A, 32640, true) == c1);  // (bound again this frame: the same copy)
     // 2. unchanged at the next use: IN PLACE from then on (the GPU-only skinning outputs)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(A, 32640, true) == A && rs_tab[0].mode == RS_PLACE);
-    frame++;
+    frame++, gpu_idle();
     a[100] = 9;  // (the GPU writes it on the Switch; here the probe said the CPU doesn't: stays in place, no hash)
     assert(snap_storage(A, 32640, true) == A);
     // 3. the light list: rewritten between frames -> COPY, a fresh copy whenever its data changes
     uint64_t c2 = snap_storage(B, 2048, true);
     assert(c2 != B && in_ring(c2) && rs_tab[1].mode == RS_PROBE);
-    frame++;
+    frame++, gpu_idle();
     b[7] = 0x55;
     uint64_t c3 = snap_storage(B, 2048, true);
     assert(c3 != B && c3 != c2 && rs_tab[1].mode == RS_COPY && ((uint8_t *)(uintptr_t)c3)[7] == 0x55);
     assert(snap_storage(B, 2048, false) == c3);  // (a draw reading it this frame: the same copy)
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(B, 2048, true) == c3);   // unchanged: the copy (maybe GPU-modified) stays
-    frame++;
+    frame++, gpu_idle();
     b[8] = 0x66;
     uint64_t c4 = snap_storage(B, 2048, true);
     assert(c4 != c3 && ((uint8_t *)(uintptr_t)c4)[8] == 0x66);
@@ -574,55 +575,55 @@ int main(int argc, char **argv) {
     uint64_t c5 = snap_storage(C, 4096, false);
     assert(c5 != C && rs_tab[2].mode == RS_COPY && rs_tab[2].draw_bound);
     assert(snap_storage(C, 4096, true) == c5);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(C, 4096, false) == c5 && snap_storage(C, 4096, true) == c5);
-    frame++;
+    frame++, gpu_idle();
     heap_mem[0x40000 + 5] = 7;
     uint64_t c6 = snap_storage(C, 4096, false);
     assert(c6 != C && c6 != c5 && rs_tab[2].mode == RS_COPY);
     level = "Beach";  // a new level: a draw-read range is not probed again, it stays a copy
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(C, 4096, true) == c6 && rs_tab[2].mode == RS_COPY);
     level = "Field";
     // 4b. first seen in a compute-only frame (the title screen): probed, settled in place; later read by a draw:
     //     copied for good, and the compute binds after that use the same copy even though the data never changes
     uint64_t H = HEAP_BASE + 0x60000;
     memset(heap_mem + 0x60000, 8, 2048);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(H, 2048, true) != H && rs_tab[3].mode == RS_PROBE);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(H, 2048, true) == H && rs_tab[3].mode == RS_PLACE);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(H, 2048, true) == H);  // (a compute bind, first in the frame: still in place)
     // the draw, same frame: in place like the dispatch before it (a copy now would be the bytes before that dispatch
     // wrote them, #152), a copy from the next frame on
     assert(snap_storage(H, 2048, false) == H && rs_tab[3].mode == RS_COPY && rs_tab[3].draw_bound);
     assert(snap_storage(H, 2048, true) == H);  // (every binder this frame)
-    frame++;
+    frame++, gpu_idle();
     uint64_t h1 = snap_storage(H, 2048, true);
     assert(h1 != H && in_ring(h1) && snap_storage(H, 2048, false) == h1);
-    frame += 601;  // unused for 10 s: still not probed again (its copy was released: a new one, still a copy)
+    frame += 601, gpu_idle();  // unused for 10 s: still not probed again (its copy was released: a new one, still a copy)
     uint64_t h2 = snap_storage(H, 2048, true);
     assert(h2 != H && in_ring(h2) && rs_tab[3].mode == RS_COPY && !memcmp((void *)(uintptr_t)h2, heap_mem + 0x60000, 2048));
     // 4c. in place from a compute-only probe, then a draw in a later frame (not the same one): copied for good
     uint64_t I = HEAP_BASE + 0x70000;
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(I, 2048, true) != I);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(I, 2048, true) == I && rs_tab[4].mode == RS_PLACE);
-    frame++;
+    frame++, gpu_idle();
     uint64_t i1 = snap_storage(I, 2048, false);
     assert(i1 != I && rs_tab[4].mode == RS_COPY);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(I, 2048, true) == i1);
     // 5. a new level: probed again
-    frame++;
+    frame++, gpu_idle();
     level = "Dungeon";
     assert(snap_storage(A, 32640, true) != A && rs_tab[0].mode == RS_PROBE);
-    frame++;
+    frame++, gpu_idle();
     assert(snap_storage(A, 32640, true) == A && rs_tab[0].mode == RS_PLACE);
     // 6. unused for 10 s: probed again
-    frame += 601;
+    frame += 601, gpu_idle();
     assert(snap_storage(A, 32640, true) != A && rs_tab[0].mode == RS_PROBE);
     // 7. not snapshotted: static pools, ranges in or past the ring, too large, outside the heap
     pool_flags = 1;
@@ -636,7 +637,7 @@ int main(int argc, char **argv) {
     // 8. the halves: copies of SNAP_HALF / 16 ranges (with their pristine images) fill half 0; the switch to half 1 needs no wait (never used); a live copy stays where
     //    it is across the switch (the GPU's writes into it survive); the switch back waits for the submission pending
     //    when half 0 was left and reuses only freed slots, walking past the live copies
-    frame++;
+    frame++, gpu_idle();
     uint64_t big = SNAP_HALF / 16;  // (a compute-bound copy takes twice that: the copy and its pristine image)
     uint8_t *d = heap_mem + (1ull << 20);
     uint64_t D = HEAP_BASE + (1ull << 20);
@@ -645,7 +646,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < nrs; i++) rs_tab[i].copy = 0;
     uint64_t keep = snap_storage(D, big, true);  // a COPY candidate: probe copy at the start of half 0
     assert(in_half(keep, 0));
-    frame++;
+    frame++, gpu_idle();
     d[0] = 5;
     uint64_t keep2 = snap_storage(D, big, true);  // changed: COPY mode, a copy in half 0
     assert(in_half(keep2, 0) && rs_tab[nrs - 1].mode == RS_COPY);
@@ -816,24 +817,52 @@ int main(int argc, char **argv) {
     assert(snap_storage(PQ, 1024, false) != PQ && waited == pseq);  // (a draw reads it: copied, after the dispatch ran)
     // 8i. the CPU resets a byte the GPU changed to the value the original held before (#152: the grass state after a
     // teleport back): the reset takes - the GPU's byte went into the original and the pristine image at the remake
-    completed = issued = pending - 1;
-    frame++;
+    frame++, gpu_idle();
     uint64_t ZR = HEAP_BASE + (6ull << 20) + 65536 + 24576;
     uint8_t *zr = heap_mem + (ZR - HEAP_BASE);
     memset(zr, 1, 2048);
     assert(snap_storage(ZR, 2048, true) != ZR);  // (the probe)
-    frame++;
+    frame++, gpu_idle();
     zr[0] = 2;
     uint64_t z1 = snap_storage(ZR, 2048, true);  // (the CPU wrote it: a copy)
     ((uint8_t *)(uintptr_t)z1)[40] = 7;          // the GPU cuts the grass: byte 40
-    frame++;
+    frame++, gpu_idle();
     zr[0] = 3;                                    // the CPU's other write: a remake, the GPU's byte kept
     uint64_t z2 = snap_storage(ZR, 2048, true);
     assert(z2 != ZR && ((const uint8_t *)(uintptr_t)z2)[40] == 7 && zr[40] == 7);
-    frame++;
+    frame++, gpu_idle();
     zr[40] = 1;                                   // the level reloads: the CPU resets byte 40 as it was first
     uint64_t z3 = snap_storage(ZR, 2048, true);
     assert(z3 != ZR && ((const uint8_t *)(uintptr_t)z3)[40] == 1 && ((const uint8_t *)(uintptr_t)z3)[0] == 3);
+    // 8j. a remake while the GPU may still be writing the old copy (#152: the big trees blinking on the first walk):
+    // the merge reads it once its last bind's submission is done - waited for if queued; still being recorded, the
+    // old copy as it is (the CPU's change at the next frame)
+    frame++, gpu_idle();
+    uint64_t RJ = HEAP_BASE + (6ull << 20) + 65536 + 28672;
+    uint8_t *rj = heap_mem + (RJ - HEAP_BASE);
+    memset(rj, 1, 2048);
+    assert(snap_storage(RJ, 2048, true) != RJ);  // (the probe)
+    frame++, gpu_idle();
+    rj[0] = 2;
+    uint64_t j1 = snap_storage(RJ, 2048, true);  // (the CPU wrote it: a copy)
+    int ji = -1;
+    for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == RJ) ji = i;
+    assert(ji >= 0 && j1 != RJ && rs_tab[ji].pristine);
+    uint64_t jseq = pending;
+    issued = jseq, pending = jseq + 1, completed = jseq - 1, waited = 0;  // (its submission queued, the GPU not done)
+    frame++;
+    rj[0] = 3;
+    ((uint8_t *)(uintptr_t)j1)[40] = 7;  // the GPU's write lands while that submission runs
+    uint64_t j2 = snap_storage(RJ, 2048, true);
+    assert(waited == jseq && j2 != j1 && ((const uint8_t *)(uintptr_t)j2)[40] == 7 && ((const uint8_t *)(uintptr_t)j2)[0] == 3);
+    jseq = pending;
+    issued = jseq - 1, pending = jseq + 1, completed = jseq - 1, waited = 0;  // (its last bind's submission still being recorded)
+    frame++;
+    rj[0] = 4;
+    assert(snap_storage(RJ, 2048, true) == j2 && !waited && ((const uint8_t *)(uintptr_t)j2)[0] == 3);
+    frame++, gpu_idle();
+    uint64_t j3 = snap_storage(RJ, 2048, true);  // (done: the CPU's change now)
+    assert(j3 != j2 && ((const uint8_t *)(uintptr_t)j3)[0] == 4 && ((const uint8_t *)(uintptr_t)j3)[40] == 7);
     // 9. the game grows its heap into the ring: off, everything in place from then on
     heap_size = snap_base + 4096;
     assert(snap_storage(A, 32640, true) == A && snap_state == 0 && snap_ring_end() == 0);
@@ -843,7 +872,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands
