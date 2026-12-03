@@ -3388,27 +3388,35 @@ static uint64_t ring_take(uint64_t need) {
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
 // A copy of e's range in the ring: its guest address, or 0 when none can be made now
+// The GPU's kept bytes go into the original too, and the new pristine image is the merged result: kept only in the
+// copy, a byte the GPU changed once stayed the GPU's until the CPU stored a different value there - a CPU reset to
+// the value the original already held (the grass state when the game reloads the castle area) never took, so the
+// GPU's state from before the teleport came back (#152: fine on the first walk, popping after a teleport back).
+static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // (bytes taken; the hash follows)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
+    const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
+    uint64_t kept = 0;
+    for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && o[i] == op[i]) { o[i] = oc[i]; kept++; }
+    if (kept) {
+        heap_clean(e->addr, e->size);
+        static int n;
+        extern uint64_t renderer_exec_frame(void);
+        if (n++ < 20 || getenv("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame());
+    }
+    return kept;
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t old = e->copy, old_p = e->pristine;
     uint64_t at = ring_take((e->size * (keep ? 2 : 1) + 255) & ~255ull);
     if (!at) return 0;
+    if (keep && old && old_p && rs_merge_gpu(e, old, old_p)) h = range_hash(e->addr, e->size);
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
-    if (keep && old && old_p) {
-        const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && src[i] == op[i]) { dst[i] = oc[i]; kept++; }
-        if (kept) {
-            static int n;
-            extern uint64_t renderer_exec_frame(void);
-            if (n++ < 20 || getenv("LARECOMP_LOG_BINDS"))
-                LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr,
-                    (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame());
-        }
-    }
-    heap_clean(at, e->size);  // (with the GPU's kept bytes in)
+    heap_clean(at, e->size);
     e->copy = at;
     if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
     else e->pristine = 0;
@@ -3476,12 +3484,9 @@ static uint64_t rs_remake(RangeState *e, uint64_t h, uint64_t last, uint64_t f) 
     }
     uint64_t span = e->size * (e->pristine ? 2 : 1);
     if (heap_noncoherent()) plat_cache_op(e->copy, span, true);  // (the GPU's writes, not stale CPU lines)
-    uint8_t *cp = (uint8_t *)(uintptr_t)e->copy;
-    const uint8_t *o = (const uint8_t *)(uintptr_t)e->addr;
-    if (e->pristine) {
-        uint8_t *p = (uint8_t *)(uintptr_t)e->pristine;
-        for (uint64_t i = 0; i < e->size; i++) if (o[i] != p[i]) cp[i] = p[i] = o[i];
-    } else memcpy(cp, o, e->size);
+    if (e->pristine && rs_merge_gpu(e, e->copy, e->pristine)) h = range_hash(e->addr, e->size);
+    memcpy((void *)(uintptr_t)e->copy, (const void *)(uintptr_t)e->addr, e->size);
+    if (e->pristine) memcpy((void *)(uintptr_t)e->pristine, (const void *)(uintptr_t)e->addr, e->size);
     heap_clean(e->copy, span);
     e->hash = h, e->gen = snap_gen;
     static int logged;

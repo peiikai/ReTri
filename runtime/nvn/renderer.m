@@ -2964,6 +2964,17 @@ static uint64_t ring_take(uint64_t need, const RangeState *skip) {
 // command buffer, rs_last_seq, waited for if committed) the CPU's changes go into it by the merge rule below; with
 // that command buffer still being recorded the old copy as it is, the CPU's changes waiting for the next frame. No
 // copy yet: the original, for every binder this frame (place_frame).
+// The GPU's kept bytes go into the original too, and the new pristine image is the merged result: kept only in the
+// copy, a byte the GPU changed once stayed the GPU's until the CPU stored a different value there - a CPU reset to
+// the value the original already held never took (#152, vulkan/exec.c rs_merge_gpu: popping after a teleport back).
+static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // (bytes taken; the hash follows)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
+    const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
+    uint64_t kept = 0;
+    for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && o[i] == op[i]) { o[i] = oc[i]; kept++; }
+    if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
+    return kept;
+}
 static bool rs_seq_done(uint64_t seq);
 static uint64_t rs_last_seq;  // (snap_storage: the entry's seq before this bind)
 static uint64_t rs_remake_in_place(RangeState *e, uint64_t h) {
@@ -2978,12 +2989,9 @@ static uint64_t rs_remake_in_place(RangeState *e, uint64_t h) {
         if (!committed) return e->copy;
         renderer_wait_seq_now(rs_last_seq);
     }
-    uint8_t *cp = (uint8_t *)(uintptr_t)e->copy;
-    const uint8_t *o = (const uint8_t *)(uintptr_t)e->addr;
-    if (e->pristine) {
-        uint8_t *p = (uint8_t *)(uintptr_t)e->pristine;
-        for (uint64_t i = 0; i < e->size; i++) if (o[i] != p[i]) cp[i] = p[i] = o[i];
-    } else memcpy(cp, o, e->size);
+    if (e->pristine && rs_merge_gpu(e, e->copy, e->pristine)) h = range_hash(e->addr, e->size);
+    memcpy((void *)(uintptr_t)e->copy, (const void *)(uintptr_t)e->addr, e->size);
+    if (e->pristine) memcpy((void *)(uintptr_t)e->pristine, (const void *)(uintptr_t)e->addr, e->size);
     e->hash = h, e->gen = snap_gen;
     return e->copy;
 }
@@ -2993,15 +3001,10 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     uint64_t old = e->copy, old_p = e->pristine;
     uint64_t at = ring_take(need, e);
     if (!at) return rs_remake_in_place(e, h);
+    if (keep && old && old_p && rs_merge_gpu(e, old, old_p)) h = range_hash(e->addr, e->size);
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
-    if (keep && old && old_p) {
-        const uint8_t *a = (const uint8_t *)(uintptr_t)old, *b = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (a[i] != b[i] && src[i] == b[i]) { dst[i] = a[i]; kept++; }
-        if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
-    }
     e->copy = at;
     if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
     else e->pristine = 0;
