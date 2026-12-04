@@ -2967,11 +2967,21 @@ static uint64_t ring_take(uint64_t need, const RangeState *skip) {
 // The GPU's kept bytes go into the original too, and the new pristine image is the merged result: kept only in the
 // copy, a byte the GPU changed once stayed the GPU's until the CPU stored a different value there - a CPU reset to
 // the value the original already held never took (#152, vulkan/exec.c rs_merge_gpu: popping after a teleport back).
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy != pristine) that the
+// CPU didn't touch (original == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte, a
+// word both changed in different bytes came out half one, half the other - a float neither wrote (#152: trees jumping
+// and grass flashing after the merge went into the original). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // (bytes taken; the hash follows)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-    uint64_t kept = 0;
-    for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && o[i] == op[i]) { o[i] = oc[i]; kept++; }
+    uint64_t kept = rs_merge_words(o, oc, op, e->size);
     if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     return kept;
 }
@@ -3049,8 +3059,7 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
     }
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
-    uint64_t n = 0;
-    for (uint64_t i = 0; i < e->size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    uint64_t n = rs_merge_words(o, c, p, e->size);
     if (n) { static int logged; if (logged++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)renderer_exec_frame()); }
     return true;
 }
