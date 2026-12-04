@@ -3329,18 +3329,18 @@ static uint64_t rs_ring_fit(uint64_t at, uint64_t need) {
 // `need` bytes (256-aligned) of the ring past the live copies: their guest address, or 0 when none can be taken now
 // (see the half switch above). A copy being remade is skipped too: the merge in rs_copy_make reads it.
 // (test build, #200) The last ring takes, for vk_fault_map: where each copy went, for which range, in which frame
-#define RT_N 4096
-static struct { uint64_t at, need, owner, frame; uint8_t half; } rt_log[RT_N];
-static uint64_t rt_n;
+#define RINGTAKE_N 4096
+static struct { uint64_t at, need, owner, frame; uint8_t half; } ringtake_log[RINGTAKE_N];
+static uint64_t ringtake_n;
 static uint64_t ring_owner;  // (the range the next ring_take is for: set by its caller)
 static uint64_t ring_take_(uint64_t need);
 static uint64_t ring_take(uint64_t need) {
     uint64_t at = ring_take_(need);
     if (at) {
         extern uint64_t renderer_exec_frame(void);
-        uint64_t i = rt_n++ % RT_N;
-        rt_log[i].at = at, rt_log[i].need = need, rt_log[i].owner = ring_owner, rt_log[i].frame = renderer_exec_frame();
-        rt_log[i].half = (uint8_t)snap_half;
+        uint64_t i = ringtake_n++ % RINGTAKE_N;
+        ringtake_log[i].at = at, ringtake_log[i].need = need, ringtake_log[i].owner = ring_owner, ringtake_log[i].frame = renderer_exec_frame();
+        ringtake_log[i].half = (uint8_t)snap_half;
     }
     return at;
 }
@@ -9323,16 +9323,16 @@ void vk_fault_map(uint64_t addr, uint64_t prec) {
             e->mode == RS_COPY ? "copied" : e->mode == RS_PLACE ? "in place" : "probe", e->mode, (unsigned long long)e->copy,
             (unsigned long long)e->pristine, (unsigned long long)e->frame, e->cs_bound, e->draw_bound, e->wclass);
     }
-    uint64_t n = rt_n < RT_N ? rt_n : RT_N;
+    uint64_t n = ringtake_n < RINGTAKE_N ? ringtake_n : RINGTAKE_N;
     shown = 0;
     for (uint64_t k = 0; k < n && shown < 12; k++) {
-        uint64_t i = (rt_n - 1 - k) % RT_N;
-        if (!(rt_log[i].at < g_hi + (64ull << 10) && g_lo < rt_log[i].at + rt_log[i].need + (64ull << 10))) continue;
+        uint64_t i = (ringtake_n - 1 - k) % RINGTAKE_N;
+        if (!(ringtake_log[i].at < g_hi + (64ull << 10) && g_lo < ringtake_log[i].at + ringtake_log[i].need + (64ull << 10))) continue;
         shown++;
-        LOG("[va]   ring take %llx+%llu (half %d) for %llx, frame %llu, %llu takes before the end\n", (unsigned long long)rt_log[i].at,
-            (unsigned long long)rt_log[i].need, rt_log[i].half, (unsigned long long)rt_log[i].owner, (unsigned long long)rt_log[i].frame,
+        LOG("[va]   ring take %llx+%llu (half %d) for %llx, frame %llu, %llu takes before the end\n", (unsigned long long)ringtake_log[i].at,
+            (unsigned long long)ringtake_log[i].need, ringtake_log[i].half, (unsigned long long)ringtake_log[i].owner, (unsigned long long)ringtake_log[i].frame,
             (unsigned long long)k);
     }
     extern uint64_t renderer_exec_frame(void);
-    LOG("[va]   %llu ring takes in all, %d entries, frame %llu\n", (unsigned long long)rt_n, nrs, (unsigned long long)renderer_exec_frame());
+    LOG("[va]   %llu ring takes in all, %d entries, frame %llu\n", (unsigned long long)ringtake_n, nrs, (unsigned long long)renderer_exec_frame());
 }
