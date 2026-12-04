@@ -3367,11 +3367,21 @@ static uint64_t ring_take(uint64_t need) {
 // copy, a byte the GPU changed once stayed the GPU's until the CPU stored a different value there - a CPU reset to
 // the value the original already held (the grass state when the game reloads the castle area) never took, so the
 // GPU's state from before the teleport came back (#152: fine on the first walk, popping after a teleport back).
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy != pristine) that the
+// CPU didn't touch (original == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte, a
+// word both changed in different bytes came out half one, half the other - a float neither wrote (#152: trees jumping
+// and grass flashing after the merge went into the original). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
 static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // (bytes taken; the hash follows)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-    uint64_t kept = 0;
-    for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && o[i] == op[i]) { o[i] = oc[i]; kept++; }
+    uint64_t kept = rs_merge_words(o, oc, op, e->size);
     if (kept) {
         heap_clean(e->addr, e->size);
         static int n;
@@ -3422,8 +3432,7 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
     if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
-    uint64_t n = 0;
-    for (uint64_t i = 0; i < e->size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    uint64_t n = rs_merge_words(o, c, p, e->size);
     if (n) {
         heap_clean(e->addr, e->size);
         static int logged;
@@ -3453,7 +3462,14 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
 // waiting for the next frame (as with a full ring below).
 static uint64_t rs_remake(RangeState *e, uint64_t h, uint64_t last, uint64_t f) {
     if (e->cs_bound && (!e->copy || e->pristine) && last > vk_completed_seq()) {
-        if (last > renderer_issued_seq()) { if (e->copy) return e->copy; }
+        if (last > renderer_issued_seq()) {
+            if (e->copy) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu remake waits a frame: its last bind's submission not queued yet (frame %llu)\n",
+                                       (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)f);
+                return e->copy;
+            }
+        }
         else {
             wait_why = e->copy ? "storage snapshot (remake)" : "storage snapshot (first copy)";
             vk_wait_seq(last);
