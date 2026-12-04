@@ -3422,13 +3422,19 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
 // GPU's value. That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when
 // `wait` and already queued; otherwise false, and the copy is kept. The store is the CPU's to the page write
 // tracking (watch_check): a range sharing those pages may count it once, the safe side (copied).
-static bool rs_write_back(RangeState *e, bool wait, const char *why) {
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
     if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
     if (e->seq > vk_completed_seq()) {
         if (!wait || e->seq > renderer_issued_seq()) return false;
         wait_why = "storage snapshot write-back";
         vk_wait_seq(e->seq);
     }
+    // Unbound for 10 s: dropped without a write-back. The game may have freed the range and put other data there; the
+    // GPU's words went in wherever the new data matched the old pristine image (zeros, mostly), and a long play
+    // corrupted the game's memory - a draw read its indices from outside the game's address space (#152, test build 5,
+    // RTX 4060, after 30 minutes). A range in use is bound within 600 frames; one coming back after that starts again
+    // from its original.
+    if (f - e->frame > 600) return true;
     if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
@@ -3515,7 +3521,7 @@ static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of ent
     if (f - last < 600) return;
     last = f;
     for (int i = 0; i < nrs; i++)
-        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)"))
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
             rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges; renderer.m cf98fff / c3580a8). The CPU's rewrite of a range can't be seen in its
@@ -3762,7 +3768,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
             // range goes in place this once, unrecorded, like every other binder of it this frame. The victim's GPU
             // bytes go back into its original first (rs_write_back).
             k = rs_victim(f);
-            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted")) {
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted", f)) {
                 static int logged;
                 if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
                                        (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",

@@ -3048,7 +3048,7 @@ static bool rs_seq_done(uint64_t seq) {  // (command buffers complete in order)
     pthread_mutex_unlock(&cb_lock);
     return done;
 }
-static bool rs_write_back(RangeState *e, bool wait, const char *why) {
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
     if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
     if (!rs_seq_done(e->seq)) {
         pthread_mutex_lock(&cb_lock);
@@ -3057,6 +3057,12 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
         if (!wait || !committed) return false;
         renderer_wait_seq_now(e->seq);
     }
+    // Unbound for 10 s: dropped without a write-back. The game may have freed the range and put other data there; the
+    // GPU's words went in wherever the new data matched the old pristine image (zeros, mostly), and a long play
+    // corrupted the game's memory - a draw read its indices from outside the game's address space (#152, test build 5,
+    // RTX 4060, after 30 minutes). A range in use is bound within 600 frames; one coming back after that starts again
+    // from its original.
+    if (f - e->frame > 600) return true;
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
     uint64_t n = rs_merge_words(o, c, p, e->size);
@@ -3083,7 +3089,7 @@ static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of ent
     if (f - last < 600) return;
     last = f;
     for (int i = 0; i < nrs; i++)
-        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)"))
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
             rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges). The CPU's rewrite of a range can't be seen in its bytes (the light lists are
@@ -3355,7 +3361,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
             // than the earlier ones had (#152, vulkan/exec.c) - then it goes in place this once, unrecorded, like every
             // other binder of it this frame. The victim's GPU bytes go back into its original first (rs_write_back).
             int k = rs_victim(f);
-            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted")) {
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted", f)) {
                 static int logged;
                 if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
                                        (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",
