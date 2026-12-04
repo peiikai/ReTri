@@ -138,9 +138,70 @@ static VkDebugUtilsMessengerEXT messenger;
 static void exit_after_shot(void);  // (UI thread section)
 
 // ================================================================== instance / device
+// ---- (test build, #200) Device address binding report (VK_EXT_device_address_binding_report): every GPU virtual
+// address range the driver binds or unbinds, kept in a ring, so a device fault's address can be named - a live buffer
+// (which, and how large), one freed before the fault, or nothing ReTri ever had there. LARECOMP_VK_VA_REPORT=0: off.
+#ifdef VK_EXT_device_address_binding_report
+#define VA_N 262144
+static struct { uint64_t base, size, handle, t; uint32_t type; uint8_t unbind; } va_ev[VA_N];
+static uint64_t va_n;          // events so far (the ring holds the last VA_N)
+static atomic_flag va_lock = ATOMIC_FLAG_INIT;
+static bool va_want(void) { const char *e = getenv("LARECOMP_VK_VA_REPORT"); return !e || atoi(e) != 0; }
+static void va_note(const VkDebugUtilsMessengerCallbackDataEXT *d) {
+    const VkBaseInStructure *p = (const VkBaseInStructure *)d->pNext;
+    while (p && p->sType != VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT) p = p->pNext;
+    if (!p) return;
+    const VkDeviceAddressBindingCallbackDataEXT *b = (const VkDeviceAddressBindingCallbackDataEXT *)p;
+    while (atomic_flag_test_and_set_explicit(&va_lock, memory_order_acquire)) {}
+    uint64_t i = va_n++ % VA_N;
+    va_ev[i].base = b->baseAddress, va_ev[i].size = b->size, va_ev[i].t = plat_now_ns() / 1000000;
+    va_ev[i].unbind = b->bindingType == VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT;
+    va_ev[i].type = d->objectCount ? (uint32_t)d->pObjects[0].objectType : 0;
+    va_ev[i].handle = d->objectCount ? d->pObjects[0].objectHandle : 0;
+    atomic_flag_clear_explicit(&va_lock, memory_order_release);
+}
+static const char *va_type(uint32_t t) {
+    return t == VK_OBJECT_TYPE_BUFFER ? "buffer" : t == VK_OBJECT_TYPE_IMAGE ? "image" : t == VK_OBJECT_TYPE_DEVICE_MEMORY ? "memory" : "object";
+}
+// After a device fault: the binds / unbinds that covered addr (newest first), else the nearest range below and above
+static void va_lookup(uint64_t addr, uint64_t precision) {
+    uint64_t lo = addr & ~(precision ? precision - 1 : 0), hi = lo + (precision ? precision : 1);
+    uint64_t n = va_n < VA_N ? va_n : VA_N, shown = 0, below = 0, above = ~0ull;
+    int ib = -1, ia = -1;
+    LOG("[va] %llu address bindings recorded (the last %llu kept)\n", (unsigned long long)va_n, (unsigned long long)n);
+    for (uint64_t k = 0; k < n && shown < 12; k++) {
+        uint64_t i = (va_n - 1 - k) % VA_N;
+        uint64_t b = va_ev[i].base, e = b + va_ev[i].size;
+        if (b < hi && lo < e) {
+            LOG("[va] %#llx: %s %s %#llx, %#llx+%#llx (%llu KB), at %llu ms, %llu bindings before the end\n", (unsigned long long)addr,
+                va_ev[i].unbind ? "unbound" : "bound", va_type(va_ev[i].type), (unsigned long long)va_ev[i].handle, (unsigned long long)b,
+                (unsigned long long)va_ev[i].size, (unsigned long long)(va_ev[i].size >> 10), (unsigned long long)va_ev[i].t, (unsigned long long)k);
+            shown++;
+        } else if (!va_ev[i].unbind) {
+            if (e <= lo && b >= below) below = b, ib = (int)i;
+            if (b >= hi && b < above) above = b, ia = (int)i;
+        }
+    }
+    if (shown) return;
+    LOG("[va] %#llx: no binding recorded covers it\n", (unsigned long long)addr);
+    if (ib >= 0) LOG("[va]   nearest below: %s %#llx, %#llx+%#llx, at %llu ms\n", va_type(va_ev[ib].type), (unsigned long long)va_ev[ib].handle,
+                     (unsigned long long)va_ev[ib].base, (unsigned long long)va_ev[ib].size, (unsigned long long)va_ev[ib].t);
+    if (ia >= 0) LOG("[va]   nearest above: %s %#llx, %#llx+%#llx, at %llu ms\n", va_type(va_ev[ia].type), (unsigned long long)va_ev[ia].handle,
+                     (unsigned long long)va_ev[ia].base, (unsigned long long)va_ev[ia].size, (unsigned long long)va_ev[ia].t);
+}
+#else
+static bool va_want(void) { return false; }
+#endif
+static bool va_report;  // binding reports on (instance messenger and device feature)
+static bool validating;  // the validation layer is on (validation_exit)
+
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
                                                const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
     (void)type, (void)user;
+#ifdef VK_EXT_device_address_binding_report
+    if (type & VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT) { va_note(d); return VK_FALSE; }
+#endif
+    if (!validating) return VK_FALSE;  // (only the binding reports were asked for)
     static atomic_uint n;
     bool stop = sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT && getenv("LARECOMP_VK_VALIDATION_STOP");
     if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT &&
@@ -155,7 +216,6 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
 
 // LARECOMP_VK_VALIDATION=1: Khronos validation layer (MSYS2 package vulkan-validation-layers)
 // LARECOMP_VK_VALIDATION_STOP=1: require that layer and its callback, and exit nonzero on the first error.
-static bool validating;  // the validation layer is on (validation_exit)
 static void create_instance(void) {
 #ifdef __ANDROID__
     vk_android_load();  // (the player's driver package, or the system's: android_driver.c)
@@ -167,7 +227,18 @@ static void create_instance(void) {
     for (Uint32 i = 0; i < n_sdl && n_ext < 14; i++) ext[n_ext++] = sdl_ext[i];
     bool strict = getenv("LARECOMP_VK_VALIDATION_STOP") != NULL;
     bool validate = strict || getenv("LARECOMP_VK_VALIDATION") != NULL;
-    if (validate) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    bool va = false;
+#ifdef VK_EXT_device_address_binding_report
+    if (va_want()) {  // (debug utils from the loader, without the validation layer)
+        uint32_t ni = 0;
+        vkEnumerateInstanceExtensionProperties(NULL, &ni, NULL);
+        VkExtensionProperties *ip = calloc(ni ? ni : 1, sizeof *ip);
+        vkEnumerateInstanceExtensionProperties(NULL, &ni, ip);
+        for (uint32_t i = 0; i < ni; i++) if (!strcmp(ip[i].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) va = true;
+        free(ip);
+    }
+#endif
+    if (validate || va) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "ReTri",
                              .pEngineName = "ReTri", .apiVersion = VK_API_VERSION_1_3};
@@ -183,7 +254,7 @@ static void create_instance(void) {
         }
         LOG("[vk] validation layer unavailable (%d); continuing without\n", r);
         ci.enabledLayerCount = 0;
-        ci.enabledExtensionCount--;
+        if (!va) ci.enabledExtensionCount--;
         validate = false;
         r = vkCreateInstance(&ci, NULL, &g_vk.inst);
     }
@@ -192,7 +263,7 @@ static void create_instance(void) {
 #ifdef __ANDROID__
     volkLoadInstance(g_vk.inst);
 #endif
-    if (validate) {
+    if (validate || va) {
         PFN_vkCreateDebugUtilsMessengerEXT f =
             (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_vk.inst, "vkCreateDebugUtilsMessengerEXT");
         VkDebugUtilsMessengerCreateInfoEXT mi = {
@@ -201,13 +272,20 @@ static void create_instance(void) {
             .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                            VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
             .pfnUserCallback = debug_cb};
+#ifdef VK_EXT_device_address_binding_report
+        if (va) {
+            mi.messageSeverity |= VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT;
+            mi.messageType |= VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT;
+        }
+#endif
         VkResult result = f ? f(g_vk.inst, &mi, NULL, &messenger) : VK_ERROR_EXTENSION_NOT_PRESENT;
         if (result != VK_SUCCESS && strict) {
             LOG("[vk] required validation callback unavailable (%d)\n", result);
             fflush(stderr);
             _Exit(EXIT_FAILURE);
         }
-        if (result == VK_SUCCESS) LOG("[vk] validation enabled%s\n", strict ? " (stop on error)" : "");
+        if (result == VK_SUCCESS && validate) LOG("[vk] validation enabled%s\n", strict ? " (stop on error)" : "");
+        va_report = va && result == VK_SUCCESS;  // (the device's feature decides, create_device)
     }
 }
 
@@ -299,6 +377,9 @@ void vk_device_fault_report(void) {
     for (uint32_t i = 0; i < c.addressInfoCount; i++)
         LOG("[vk]   address %s %#llx (precision %#llx)\n", addr[i].addressType < 7 ? kind[addr[i].addressType] : "?",
             (unsigned long long)addr[i].reportedAddress, (unsigned long long)addr[i].addressPrecision);
+#ifdef VK_EXT_device_address_binding_report
+    for (uint32_t i = 0; va_report && i < c.addressInfoCount; i++) va_lookup(addr[i].reportedAddress, addr[i].addressPrecision);
+#endif
     for (uint32_t i = 0; i < c.vendorInfoCount; i++)
         LOG("[vk]   vendor: %s (code %#llx data %#llx)\n", vend[i].description, (unsigned long long)vend[i].vendorFaultCode,
             (unsigned long long)vend[i].vendorFaultData);
@@ -626,7 +707,7 @@ static void create_device(void) {
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = calloc(ne, sizeof *ep);
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, ep);
-    const char *ext[20];
+    const char *ext[24];
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
@@ -652,6 +733,9 @@ static void create_device(void) {
     bool fault = has_ext(ep, ne, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);  // device-lost diagnostics (vk_device_fault_report)
     if (fault) ext[n_ext++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     g_fault_ext = fault;
+#ifdef VK_EXT_device_address_binding_report
+    bool va_ext = has_ext(ep, ne, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME);  // (test build #200: create_device below)
+#endif
     bool budget = has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);  // (real per-heap budgets: vk_log_memory)
     if (budget) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     // pipeline-building features: logged below (issue #92); dynamic vertex input used, the library one only measured
@@ -952,6 +1036,23 @@ static void create_device(void) {
         g_shader_stats = true;
         LOG("[vk] shader statistics on (LARECOMP_VK_SHADER_STATS): one [stats] line per pipeline stage, pipelines not cached\n");
     }
+#ifdef VK_EXT_device_address_binding_report
+    VkPhysicalDeviceAddressBindingReportFeaturesEXT en_va = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT, .reportAddressBinding = VK_TRUE};
+    if (va_report) {
+        VkPhysicalDeviceAddressBindingReportFeaturesEXT hv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &hv};
+        bool has = va_ext;
+        if (has) vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+        va_report = has && hv.reportAddressBinding;
+        if (va_report) {
+            en_va.pNext = f.pNext, f.pNext = &en_va;
+            ext[n_ext++] = VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME;
+        }
+        LOG("[vk] address binding report %s (test build: names the buffer at a device fault's address)\n",
+            va_report ? "on" : has ? "off: the driver lists it without the feature" : "off: not in this driver");
+    }
+#endif
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
                                   .queueCount = 1, .pQueuePriorities = &prio};
