@@ -3520,6 +3520,21 @@ static uint64_t rs_remake(RangeState *e, uint64_t h, uint64_t last, uint64_t f) 
                            (unsigned long long)e->size, (unsigned long long)f);
     return e->copy;
 }
+// The table-full victim: the entry bound longest ago, never one bound this frame - but a copied range (RS_COPY) only
+// when every other entry was bound in the last 600 frames. Its "copied for good" is learned: made again, it starts in
+// place, and its CPU rewrites race the dispatches reading it until the watch copies it again. Over a long play the
+// table fills with per-object ranges of objects long gone (23000 ranges in 70 minutes), and the castle's 128 KB grass
+// buffers were evicted and learned again every few minutes - the grass flickered more the longer the play went on,
+// until a restart (#152, #195's log on an RTX 4060).
+static int rs_victim(uint64_t f) {
+    int k = -1, c = -1;
+    for (int i = 0; i < nrs; i++) {
+        if (rs_tab[i].frame >= f) continue;
+        if (k < 0 || rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (rs_tab[i].mode != RS_COPY && (c < 0 || rs_tab[i].frame < rs_tab[c].frame)) c = i;
+    }
+    return c >= 0 && f - rs_tab[c].frame > 600 ? c : k;
+}
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
@@ -3771,8 +3786,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
             // wrote the original (#152: more than 512 ranges in one frame on entering the castle grounds). Then the
             // range goes in place this once, unrecorded, like every other binder of it this frame. The victim's GPU
             // bytes go back into its original first (rs_write_back).
-            k = -1;
-            for (int i = 0; i < nrs; i++) if (rs_tab[i].frame < f && (k < 0 || rs_tab[i].frame < rs_tab[k].frame)) k = i;
+            k = rs_victim(f);
             if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted")) {
                 static int logged;
                 if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,

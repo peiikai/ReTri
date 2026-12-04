@@ -3063,6 +3063,21 @@ static bool rs_write_back(RangeState *e, bool wait, const char *why) {
     if (n) { static int logged; if (logged++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)renderer_exec_frame()); }
     return true;
 }
+// The table-full victim: the entry bound longest ago, never one bound this frame - but a copied range (RS_COPY) only
+// when every other entry was bound in the last 600 frames. Its "copied for good" is learned: made again, it starts in
+// place, and its CPU rewrites race the dispatches reading it until the watch copies it again. Over a long play the
+// table fills with per-object ranges of objects long gone (23000 ranges in 70 minutes), and the castle's 128 KB grass
+// buffers were evicted and learned again every few minutes - the grass flickered more the longer the play went on,
+// until a restart (#152, #195's log on an RTX 4060).
+static int rs_victim(uint64_t f) {
+    int k = -1, c = -1;
+    for (int i = 0; i < nrs; i++) {
+        if (rs_tab[i].frame >= f) continue;
+        if (k < 0 || rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (rs_tab[i].mode != RS_COPY && (c < 0 || rs_tab[i].frame < rs_tab[c].frame)) c = i;
+    }
+    return c >= 0 && f - rs_tab[c].frame > 600 ? c : k;
+}
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
@@ -3339,8 +3354,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
             // Never one bound this frame: the range made again later in the frame gave its later binders another copy
             // than the earlier ones had (#152, vulkan/exec.c) - then it goes in place this once, unrecorded, like every
             // other binder of it this frame. The victim's GPU bytes go back into its original first (rs_write_back).
-            int k = -1;
-            for (int i = 0; i < nrs; i++) if (rs_tab[i].frame < f && (k < 0 || rs_tab[i].frame < rs_tab[k].frame)) k = i;
+            int k = rs_victim(f);
             if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted")) {
                 static int logged;
                 if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
