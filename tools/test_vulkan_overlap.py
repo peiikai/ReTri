@@ -710,8 +710,8 @@ int main(int argc, char **argv) {
     const uint8_t *m2 = (const uint8_t *)(uintptr_t)x2;
     assert(x2 != x1 && m2[10] == 9 && m2[20] == 3 && m2[30] == 4 && m2[100] == 2 && m2[0] == 1);
     assert(x[10] == 9 && !memcmp((void *)(uintptr_t)ex->pristine, x, 2048));  // (the GPU's byte in the original too)
-    // 8c2. a copy released after 10 s unused: the GPU's bytes in it go back into the original first (#152), but only
-    // once the GPU is done with it
+    // 8c2. a copy released after 10 s unused: kept while the GPU isn't done with it, then dropped without a write-back
+    // (the game may have put other data there: test build 5's crash, #152)
     ((uint8_t *)(uintptr_t)x2)[70] = 6;  // the GPU writes byte 70 of the copy
     x[80] = 5;                           // the CPU byte 80 of the original
     completed = 0, issued = 0;
@@ -721,7 +721,7 @@ int main(int argc, char **argv) {
     completed = pending;
     frame += 700;
     assert(snap_storage(HEAP_BASE + (6ull << 20) + 65536 + 2048, 64, true));
-    assert(ex->copy == 0 && x[70] == 6 && x[80] == 5 && x[10] == 9 && x[20] == 3 && x[0] == 1);
+    assert(ex->copy == 0 && x[70] == 1 && x[80] == 5 && x[10] == 9 && x[20] == 3 && x[0] == 1);
     // 8d. a full table evicts the entry bound longest ago (never the whole table)
     frame++;
     for (int i = 0; nrs < 512; i++) assert(snap_storage(HEAP_BASE + (6ull << 20) + 131072 + (uint64_t)i * 256, 256, true));
@@ -908,7 +908,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release written back too, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands
