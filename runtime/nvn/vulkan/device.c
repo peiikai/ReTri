@@ -356,6 +356,7 @@ uint32_t vk_gpu_vendor(void) { return g_vk.phys ? g_vk.props.vendorID : 0; }
 static bool g_qualcomm_driver;
 bool vk_qualcomm_driver(void) { return g_qualcomm_driver; }
 
+bool vk_test_bda;  // (test build, #200) buffer device addresses on wherever the driver has them
 static bool g_fault_ext;
 // After VK_ERROR_DEVICE_LOST: what the driver says faulted (VK_EXT_device_fault), into the log.
 void vk_device_fault_report(void) {
@@ -380,6 +381,9 @@ void vk_device_fault_report(void) {
 #ifdef VK_EXT_device_address_binding_report
     for (uint32_t i = 0; va_report && i < c.addressInfoCount; i++) va_lookup(addr[i].reportedAddress, addr[i].addressPrecision);
 #endif
+    {   extern void vk_fault_map(uint64_t addr, uint64_t prec);  // (test build, #200: exec.c)
+        for (uint32_t i = 0; i < c.addressInfoCount; i++) vk_fault_map(addr[i].reportedAddress, addr[i].addressPrecision);
+    }
     for (uint32_t i = 0; i < c.vendorInfoCount; i++)
         LOG("[vk]   vendor: %s (code %#llx data %#llx)\n", vend[i].description, (unsigned long long)vend[i].vendorFaultCode,
             (unsigned long long)vend[i].vendorFaultData);
@@ -952,6 +956,7 @@ static void create_device(void) {
     g_vk.lazy_heap = lazy_heap_predicted(budget, &probe);
     g_vk.heap_probe = !g_vk.lazy_heap && probe && g_vk.host_import && have12.bufferDeviceAddress;
     g_vk.bda = (g_vk.lazy_heap || g_vk.heap_probe) && have12.bufferDeviceAddress;
+    vk_test_bda = have12.bufferDeviceAddress;  // (test build, #200: the heap import's GPU address, exec.c vk_fault_map)
     VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT div = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT,
         .vertexAttributeInstanceRateDivisor = VK_TRUE, .vertexAttributeInstanceRateZeroDivisor = VK_FALSE};
@@ -970,7 +975,7 @@ static void create_device(void) {
                                             .samplerMirrorClampToEdge = have12.samplerMirrorClampToEdge,
                                             .uniformAndStorageBuffer8BitAccess = have12.uniformAndStorageBuffer8BitAccess,
                                             .storageBuffer8BitAccess = have12.storageBuffer8BitAccess,
-                                            .scalarBlockLayout = have12.scalarBlockLayout, .bufferDeviceAddress = g_vk.bda, .pNext = &f13};
+                                            .scalarBlockLayout = have12.scalarBlockLayout, .bufferDeviceAddress = g_vk.bda || vk_test_bda, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
                                             .storageBuffer16BitAccess = VK_TRUE, .pNext = &f12};
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,

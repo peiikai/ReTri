@@ -3328,7 +3328,23 @@ static uint64_t rs_ring_fit(uint64_t at, uint64_t need) {
 }
 // `need` bytes (256-aligned) of the ring past the live copies: their guest address, or 0 when none can be taken now
 // (see the half switch above). A copy being remade is skipped too: the merge in rs_copy_make reads it.
+// (test build, #200) The last ring takes, for vk_fault_map: where each copy went, for which range, in which frame
+#define RT_N 4096
+static struct { uint64_t at, need, owner, frame; uint8_t half; } rt_log[RT_N];
+static uint64_t rt_n;
+static uint64_t ring_owner;  // (the range the next ring_take is for: set by its caller)
+static uint64_t ring_take_(uint64_t need);
 static uint64_t ring_take(uint64_t need) {
+    uint64_t at = ring_take_(need);
+    if (at) {
+        extern uint64_t renderer_exec_frame(void);
+        uint64_t i = rt_n++ % RT_N;
+        rt_log[i].at = at, rt_log[i].need = need, rt_log[i].owner = ring_owner, rt_log[i].frame = renderer_exec_frame();
+        rt_log[i].half = (uint8_t)snap_half;
+    }
+    return at;
+}
+static uint64_t ring_take_(uint64_t need) {
     uint64_t at = rs_ring_fit((snap_off + 255) & ~255ull, need);
     if (at == ~0ull) {  // this half is full: the other one, once the GPU is done with what it held
         int other = snap_half ^ 1;
@@ -3363,6 +3379,7 @@ static uint64_t ring_take(uint64_t need) {
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t old = e->copy, old_p = e->pristine;
+    ring_owner = e->addr;
     uint64_t at = ring_take((e->size * (keep ? 2 : 1) + 255) & ~255ull);
     if (!at) return 0;
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
@@ -3619,6 +3636,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     // GPU state with it (one dark frame per list buffer, see rs_copy_make). Its slot is free again at once: reused only
     // after the half is left and taken again (the wait in ring_take), as a remade copy's old slot.
     if (!cs_slot && (pf & 0x13) == 0x12 && size <= 65536) {
+        ring_owner = addr;
         uint64_t at = ring_take((size + 255) & ~255ull);
         if (!at) return addr;
         memcpy((void *)(uintptr_t)at, (const void *)(uintptr_t)addr, size);
@@ -4169,10 +4187,17 @@ static bool whole_import_probe_oom(void) {
     return oom;
 }
 
+static uint64_t gmem_va;  // (test build, #200) the import's GPU address (vk_fault_map)
 static bool gmem_import(uint64_t size) {
     VkBuffer buf;
     VkDeviceMemory mem;
-    if (!host_import(0, size, &buf, &mem, false)) return false;
+    // (test build, #200: with a device address, so a device fault's address maps to guest memory)
+    extern bool vk_test_bda;
+    if (!host_import(0, size, &buf, &mem, vk_test_bda)) return false;
+    VkBufferDeviceAddressInfo dai = {.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = buf};
+    gmem_va = vk_test_bda ? vkGetBufferDeviceAddress(g_vk.dev, &dai) : 0;
+    if (gmem_va) LOG("[va] guest heap import: GPU %#llx-%#llx is guest %llx-%llx\n", (unsigned long long)gmem_va, (unsigned long long)(gmem_va + size),
+        (unsigned long long)HEAP_BASE, (unsigned long long)(HEAP_BASE + size));
     if (gmem_buf) vk_defer_buffer(gmem_buf, gmem_mem);  // the heap grew: the pending submission may still use the old import
     gmem_buf = buf;
     gmem_mem = mem;
@@ -9264,4 +9289,50 @@ void backend_execute(uint64_t handle) {
     if (sync_submit < 0) sync_submit = getenv("LARECOMP_SYNC_SUBMIT") ? 1 : 0;
     if (sync_submit) renderer_flush();
     else renderer_submit();
+}
+
+// (test build, #200) After a device fault: the faulting GPU address as guest memory - the heap, a snapshot copy in the
+// ring (which range's, taken when), or past the import's end - with the snapshot entries over it.
+void vk_fault_map(uint64_t addr, uint64_t prec) {
+    if (!gmem_va) { LOG("[va] %#llx: no heap import address known\n", (unsigned long long)addr); return; }
+    uint64_t lo = addr & ~(prec ? prec - 1 : 0), hi = lo + (prec ? prec : 1);
+    if (lo < gmem_va) { LOG("[va] %#llx: %llu MB below the heap import\n", (unsigned long long)addr, (unsigned long long)((gmem_va - lo) >> 20)); return; }
+    uint64_t off = lo - gmem_va;
+    if (off >= gmem_size) {
+        LOG("[va] %#llx: past the heap import's end by %#llx (import %llu MB, ring %s)\n", (unsigned long long)addr,
+            (unsigned long long)(off - gmem_size), (unsigned long long)(gmem_size >> 20), snap_state > 0 ? "on" : "off");
+        if (off - gmem_size > (64ull << 20)) return;
+    } else {
+        bool ring = snap_state > 0 && off >= snap_base && off < snap_base + SNAP_RING;
+        LOG("[va] %#llx: guest %llx (heap +%#llx)%s", (unsigned long long)addr, (unsigned long long)(HEAP_BASE + off), (unsigned long long)off,
+            ring ? "" : "\n");
+        if (ring) LOG(" - the snapshot ring, half %d +%#llx (now filling half %d at +%#llx)\n", (int)((off - snap_base) / SNAP_HALF),
+                      (unsigned long long)((off - snap_base) % SNAP_HALF), snap_half, (unsigned long long)snap_off);
+    }
+    uint64_t g_lo = HEAP_BASE + off, g_hi = HEAP_BASE + off + (hi - lo);
+    int shown = 0;
+    for (int i = 0; i < nrs && shown < 16; i++) {
+        const RangeState *e = &rs_tab[i];
+        bool orig = e->addr < g_hi && g_lo < e->addr + e->size;
+        bool cp = e->copy && e->copy < g_hi && g_lo < e->copy + e->size;
+        bool pr = e->pristine && e->pristine < g_hi && g_lo < e->pristine + e->size;
+        if (!orig && !cp && !pr) continue;
+        shown++;
+        LOG("[va]   entry %llx+%llu (%s): %s, mode %d, copy %llx, pristine %llx, frame %llu, cs %d draw %d, wclass %d\n",
+            (unsigned long long)e->addr, (unsigned long long)e->size, orig ? "its original" : cp ? "its copy" : "its pristine image",
+            e->mode == RS_COPY ? "copied" : e->mode == RS_PLACE ? "in place" : "probe", e->mode, (unsigned long long)e->copy,
+            (unsigned long long)e->pristine, (unsigned long long)e->frame, e->cs_bound, e->draw_bound, e->wclass);
+    }
+    uint64_t n = rt_n < RT_N ? rt_n : RT_N;
+    shown = 0;
+    for (uint64_t k = 0; k < n && shown < 12; k++) {
+        uint64_t i = (rt_n - 1 - k) % RT_N;
+        if (!(rt_log[i].at < g_hi + (64ull << 10) && g_lo < rt_log[i].at + rt_log[i].need + (64ull << 10))) continue;
+        shown++;
+        LOG("[va]   ring take %llx+%llu (half %d) for %llx, frame %llu, %llu takes before the end\n", (unsigned long long)rt_log[i].at,
+            (unsigned long long)rt_log[i].need, rt_log[i].half, (unsigned long long)rt_log[i].owner, (unsigned long long)rt_log[i].frame,
+            (unsigned long long)k);
+    }
+    extern uint64_t renderer_exec_frame(void);
+    LOG("[va]   %llu ring takes in all, %d entries, frame %llu\n", (unsigned long long)rt_n, nrs, (unsigned long long)renderer_exec_frame());
 }
