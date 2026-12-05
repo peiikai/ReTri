@@ -724,18 +724,18 @@ int main(int argc, char **argv) {
     assert(ex->copy == 0 && x[70] == 1 && x[80] == 5 && x[10] == 9 && x[20] == 3 && x[0] == 1);
     // 8d. a full table evicts the entry bound longest ago (never the whole table)
     frame++;
-    for (int i = 0; nrs < 512; i++) assert(snap_storage(HEAP_BASE + (6ull << 20) + 131072 + (uint64_t)i * 256, 256, true));
+    for (int i = 0; nrs < RS_MAX; i++) assert(snap_storage(HEAP_BASE + (6ull << 20) + 131072 + (uint64_t)i * 256, 256, true));
     uint64_t a0 = rs_tab[0].addr;
     for (int i = 0; i < nrs; i++) rs_tab[i].frame = frame - 1;  // (none unbound for 600 frames: 8l)
     rs_tab[3].frame = 0;
     frame++;
     uint64_t Z = HEAP_BASE + (6ull << 20) + 65536 + 4096;
-    assert(snap_storage(Z, 256, true) != Z && nrs == 512 && rs_tab[3].addr == Z && rs_tab[0].addr == a0);
+    assert(snap_storage(Z, 256, true) != Z && nrs == RS_MAX && rs_tab[3].addr == Z && rs_tab[0].addr == a0);
     // 8e. never an entry bound this frame (#152: more than 512 ranges in one frame at the castle): the new range goes
     // in place this once, unrecorded, and every entry stays
     for (int i = 0; i < nrs; i++) rs_tab[i].frame = frame;
     uint64_t W = HEAP_BASE + (6ull << 20) + 65536 + 8192;
-    assert(snap_storage(W, 512, true) == W && snap_storage(W, 512, false) == W && nrs == 512);
+    assert(snap_storage(W, 512, true) == W && snap_storage(W, 512, false) == W && nrs == RS_MAX);
     for (int i = 0; i < nrs; i++) assert(rs_tab[i].addr != W);
     assert(rs_tab[0].addr == a0 && rs_tab[3].addr == Z);
     // 8f. the victim's copy holds the GPU's writes (a compute copy the GPU wrote, #152): they go back into the original
@@ -885,7 +885,7 @@ int main(int argc, char **argv) {
     // 8l. a full table keeps a copied range while an entry not copied was unbound for 600 frames (#152: the grass
     // buffers evicted by long-gone objects' ranges, learned again in place); with none such, the oldest goes
     frame++, gpu_idle();
-    assert(nrs == 512);
+    assert(nrs == RS_MAX);
     int ki = -1, li = -1;
     for (int i = 0; i < nrs; i++) {
         if (rs_tab[i].addr == RK) ki = i;
@@ -899,6 +899,25 @@ int main(int argc, char **argv) {
     rs_tab[li].frame = frame - 1;
     frame++, gpu_idle();
     assert(snap_storage(L2, 256, true) && rs_tab[ki].addr == L2);
+    // 8m. the hash index finds every entry where it is, through evictions and dropped entries: a full table churned
+    // by ranges at changing addresses (the per-object ranges at the castle, #152)
+    {
+        uint32_t rnd = 12345;
+        for (int round = 0; round < 40; round++) {
+            frame++, gpu_idle();
+            for (int n = 0; n < 300; n++) {
+                rnd = rnd * 1103515245u + 12345u;
+                uint64_t a = HEAP_BASE + (6ull << 20) + 131072 + (uint64_t)((rnd >> 8) % 6000) * 64;
+                snap_storage(a, (rnd >> 4 & 1) ? 64 : 128, (rnd >> 5 & 1) != 0);
+            }
+            int used = 0;
+            for (int i = 0; i < RS_IDX; i++) used += rs_idx[i] != 0;
+            assert(used == nrs);
+            for (int i = 0; i < nrs; i++) assert(rs_find(rs_tab[i].addr, rs_tab[i].size) == i);
+            assert(rs_find(HEAP_BASE + (6ull << 20) + 131072 + 6001ull * 64, 64) < 0);
+        }
+        assert(nrs == RS_MAX);  // (full: evictions all along)
+    }
     // 9. the game grows its heap into the ring: off, everything in place from then on
     heap_size = snap_base + 4096;
     assert(snap_storage(A, 32640, true) == A && snap_state == 0 && snap_ring_end() == 0);
@@ -908,7 +927,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, the hash index through churn, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands
