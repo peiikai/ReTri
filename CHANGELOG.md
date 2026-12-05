@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Remove tilt-shift blur: the top of the screen is now sharp too in places that blur by distance, such as the
   castle town square, the castle hall and some caves (#190).
 - Windows and Linux: shadows on some objects no longer flicker, as seen on the beach when the camera moves (#195).
+- Less stutter the first time some places and effects show: 104 more shader variants are prepared on the start
+  screen.
 
 ## [0.2.0] - 2026-12-01
 
