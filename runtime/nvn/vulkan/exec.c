@@ -3458,6 +3458,31 @@ static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // 
     }
     return kept;
 }
+// Between remakes the GPU's writes were only in the copy, and the original stayed as the last remake left it: a CPU
+// reset to the value it held then (a counter or list the game sets back) changed nothing the hash sees, and the next
+// remake kept the GPU's stale word over it. After a long play the grass and tree buffers kept 12-37 KB of old GPU state
+// at a remake: trees on the water by Jabu Jabu, then trees and grass gone or blinking by the Eternal Forest until a
+// restart (#152, test build 7, RTX 4060; the same before the glitch in test build 6 on a GTX 960). So a reused copy's
+// GPU words go into the original and the pristine image at each frame's first bind, as the Switch's shared memory
+// holds them: a later CPU store of any other value is a change. The GPU may still be writing the copy (a word is read
+// whole; a later write comes in at the next bind). A word the CPU changed meanwhile stays the CPU's, and the hash -
+// of the pristine image - sees it at the next bind.
+static void rs_sync_gpu(RangeState *e) {
+    if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr, *p = (uint8_t *)(uintptr_t)e->pristine;
+    const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy;
+    if (!memcmp(c, p, e->size)) return;
+    uint64_t i = 0;
+    bool wrote = false;
+    for (; i + 4 <= e->size; i += 4) {
+        if (!memcmp(c + i, p + i, 4)) continue;
+        if (!memcmp(o + i, p + i, 4)) memcpy(o + i, c + i, 4), wrote = true;
+        memcpy(p + i, c + i, 4);
+    }
+    for (; i < e->size; i++) if (c[i] != p[i]) { if (o[i] == p[i]) o[i] = c[i], wrote = true; p[i] = c[i]; }
+    if (wrote) heap_clean(e->addr, e->size);
+    e->hash = range_hash(e->pristine, e->size);
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t old = e->copy, old_p = e->pristine;
@@ -3957,7 +3982,10 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         rs_log(e, "probe -> copy (the CPU rewrote it)", cs_slot, f);
         break;
     default:  // RS_COPY
-        if (h == e->hash && e->copy) return e->copy;  // unchanged: the copy (maybe GPU-written: its state) is current
+        if (h == e->hash && e->copy) {  // unchanged: the copy (maybe GPU-written: its state) is current
+            if (e->pristine) rs_sync_gpu(e);
+            return e->copy;
+        }
         break;
     }
     return rs_remake(e, h, last, f);

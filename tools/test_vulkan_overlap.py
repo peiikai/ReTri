@@ -899,6 +899,33 @@ int main(int argc, char **argv) {
     rs_tab[li].frame = frame - 1;
     frame++, gpu_idle();
     assert(snap_storage(L2, 256, true) && rs_tab[ki].addr == L2);
+    // 8n. a reused copy's GPU words go into the original and the pristine image at the next frame's first bind: the
+    // CPU then setting a word back to what the original held before (no remake in between) takes (#152, test build
+    // 7: trees on the water after a long play); a word the CPU changed in the same frame as the GPU stays the CPU's
+    {
+        frame++, gpu_idle();
+        uint64_t RN = HEAP_BASE + (6ull << 20) + 65536 + 45056;
+        uint8_t *rn = heap_mem + (RN - HEAP_BASE);
+        memset(rn, 1, 2048);
+        assert(snap_storage(RN, 2048, true) != RN);   // (the probe)
+        frame++, gpu_idle();
+        rn[0] = 2;
+        uint64_t n1 = snap_storage(RN, 2048, true);   // (the CPU wrote it: a copy)
+        uint8_t *c1 = (uint8_t *)(uintptr_t)n1;
+        c1[40] = 7, c1[80] = 9;                        // the GPU's state: a counter, a list entry
+        frame++, gpu_idle();
+        assert(snap_storage(RN, 2048, true) == n1);   // (unchanged: the same copy, its GPU words in the original)
+        assert(rn[40] == 7 && rn[80] == 9 && rn[0] == 2);
+        c1[80] = 11;                                   // the GPU again, while the CPU writes the same word
+        rn[80] = 5;
+        frame++, gpu_idle();
+        rn[40] = 1;                                    // the CPU resets the counter as it was before the GPU's write
+        uint64_t n2 = snap_storage(RN, 2048, true);
+        const uint8_t *c2 = (const uint8_t *)(uintptr_t)n2;
+        assert(c2[40] == 1 && c2[80] == 5 && c2[0] == 2 && rn[40] == 1 && rn[80] == 5);
+        frame++, gpu_idle();
+        assert(snap_storage(RN, 2048, true) == n2);   // (unchanged since: the copy reused)
+    }
     // 8m. the hash index finds every entry where it is, through evictions and dropped entries: a full table churned
     // by ranges at changing addresses (the per-object ranges at the castle, #152)
     {
@@ -927,7 +954,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, the hash index through churn, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, a reused copy's GPU words in the original (a CPU reset between remakes), the hash index through churn, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands

@@ -3019,6 +3019,24 @@ static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // 
     if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     return kept;
 }
+// A reused copy's GPU words go into the original and the pristine image at each frame's first bind, as the Switch's
+// shared memory holds them: kept only in the copy, a CPU reset to the value the original held since the last remake
+// changed nothing the hash sees, and the next remake kept the GPU's stale word (#152, vulkan/exec.c rs_sync_gpu: trees
+// on the water, then trees and grass gone after a long play). A word the CPU changed meanwhile stays the CPU's, and
+// the hash - of the pristine image - sees it at the next bind.
+static void rs_sync_gpu(RangeState *e) {
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr, *p = (uint8_t *)(uintptr_t)e->pristine;
+    const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy;
+    if (!memcmp(c, p, e->size)) return;
+    uint64_t i = 0;
+    for (; i + 4 <= e->size; i += 4) {
+        if (!memcmp(c + i, p + i, 4)) continue;
+        if (!memcmp(o + i, p + i, 4)) memcpy(o + i, c + i, 4);
+        memcpy(p + i, c + i, 4);
+    }
+    for (; i < e->size; i++) if (c[i] != p[i]) { if (o[i] == p[i]) o[i] = c[i]; p[i] = c[i]; }
+    e->hash = range_hash(e->pristine, e->size);
+}
 static bool rs_seq_done(uint64_t seq);
 static uint64_t rs_last_seq;  // (snap_storage: the entry's seq before this bind)
 static uint64_t rs_remake_in_place(RangeState *e, uint64_t h) {
@@ -3484,7 +3502,10 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
                 LOG("[snap] copied %llx+%llu at frame %llu: original %s, copy %s (%s bind)\n", (unsigned long long)addr, (unsigned long long)size, (unsigned long long)f,
                     h == e->hash ? "unchanged" : "CHANGED", !e->copy ? "released" : hc == e->hash ? "unchanged" : "GPU-written", cs_slot ? "compute" : "draw"); } }
         }
-        if (h == e->hash && e->copy) return e->copy;  // unchanged: the copy (maybe GPU-written: its state) is current
+        if (h == e->hash && e->copy) {  // unchanged: the copy (maybe GPU-written: its state) is current
+            if (e->pristine) rs_sync_gpu(e);
+            return e->copy;
+        }
         return rs_copy_make(e, h);
     }
 }
