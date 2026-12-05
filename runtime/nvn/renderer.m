@@ -2892,8 +2892,42 @@ static void bind_textures(int stage, ShaderInfo *si) {
 #define SNAP_RING (64u << 20)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
 typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, place_frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission; place_frame: rs_remake_in_place)
-static RangeState rs_tab[512];
+// 2048 entries, found through a hash index: the castle grounds bind more than 512 ranges within a few frames, and the
+// 512-entry table evicted ranges bound a frame before (#152, vulkan/exec.c).
+#define RS_MAX 2048
+#define RS_IDX 4096
+static RangeState rs_tab[RS_MAX];
 static int nrs;
+static uint16_t rs_idx[RS_IDX];  // (an entry's index + 1; 0: empty)
+static uint32_t rs_home(uint64_t addr, uint64_t size) {
+    return (uint32_t)(((addr ^ size * 0x9E3779B97F4A7C15ull) * 0xFF51AFD7ED558CCDull) >> 40) & (RS_IDX - 1);
+}
+static int rs_find(uint64_t addr, uint64_t size) {
+    for (uint32_t i = rs_home(addr, size);; i = (i + 1) & (RS_IDX - 1)) {
+        int k = rs_idx[i] - 1;
+        if (k < 0) return -1;
+        if (rs_tab[k].addr == addr && rs_tab[k].size == size) return k;
+    }
+}
+static void rs_idx_add(int k) {
+    uint32_t i = rs_home(rs_tab[k].addr, rs_tab[k].size);
+    while (rs_idx[i]) i = (i + 1) & (RS_IDX - 1);
+    rs_idx[i] = (uint16_t)(k + 1);
+}
+static void rs_idx_del(int k) {  // (before entry k's key changes; the probe chain closed up behind it)
+    uint32_t i = rs_home(rs_tab[k].addr, rs_tab[k].size);
+    while (rs_idx[i] != k + 1) i = (i + 1) & (RS_IDX - 1);
+    for (uint32_t j = i;;) {
+        j = (j + 1) & (RS_IDX - 1);
+        if (!rs_idx[j]) break;
+        const RangeState *o = &rs_tab[rs_idx[j] - 1];
+        uint32_t h = rs_home(o->addr, o->size);
+        if (i < j ? h > i && h <= j : h > i || h <= j) continue;  // (its home lies between: it stays)
+        rs_idx[i] = rs_idx[j];
+        i = j;
+    }
+    rs_idx[i] = 0;
+}
 static uint64_t snap_ring_base, snap_ring_off;
 static uint32_t snap_gen = 1;  // (bumped when the table starts over)
 static uint32_t rs_level_gen = 1;
@@ -3103,11 +3137,11 @@ static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of ent
 #define WATCH_PAGES 64
 static struct { uint64_t page; volatile int armed; } watch_pages[WATCH_PAGES];
 static int nwatch_pages;
-static volatile int rs_cpu_wrote[512];  // (by entry index, set by the fault handler: a store hit the range's page)
-static uint8_t rs_hit_inside[512];      // (a store was ever seen inside the range itself, not just on its page)
-static uint64_t rs_store_frame[512];    // the frame of the previous counted store (a one-off initialisation store of
+static volatile int rs_cpu_wrote[RS_MAX];  // (by entry index, set by the fault handler: a store hit the range's page)
+static uint8_t rs_hit_inside[RS_MAX];      // (a store was ever seen inside the range itself, not just on its page)
+static uint64_t rs_store_frame[RS_MAX];    // the frame of the previous counted store (a one-off initialisation store of
                                         // a GPU output - BowWow's skinning buffers at his spawn - must not copy it)
-static volatile uint8_t rs_rewrites[512];  // (copied for stores of its own: the CPU rewrites the range itself; only
+static volatile uint8_t rs_rewrites[RS_MAX];  // (copied for stores of its own: the CPU rewrites the range itself; only
                                            // such a range's stores mark its page-mates, renderer_watch_fault)
 bool renderer_watch_fault(uint64_t fa);
 static bool watch_on(void) {
@@ -3319,9 +3353,8 @@ static uint64_t g_indirect_args, g_indirect_ibase;
 // original when it has none (in place, or a per-frame block copied without an entry).
 static uint64_t snap_lookup(uint64_t addr, uint64_t size) {
     if (!snap_on()) return addr;
-    for (int i = 0; i < nrs; i++)
-        if (rs_tab[i].addr == addr && rs_tab[i].size == size) return rs_tab[i].mode != RS_PLACE && rs_tab[i].copy ? rs_tab[i].copy : addr;
-    return addr;
+    int i = rs_find(addr, size);
+    return i >= 0 && rs_tab[i].mode != RS_PLACE && rs_tab[i].copy ? rs_tab[i].copy : addr;
 }
 static uint64_t g_bound_sbuf[2][16];  // the storage addresses the current draw's stages bound (copy or original)
 // The address a binder of [addr, addr+size) uses: the original or its copy (cs_slot: bound by a compute dispatch)
@@ -3353,10 +3386,10 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         memcpy((void *)(uintptr_t)at, (const void *)(uintptr_t)addr, size);
         return at;
     }
-    RangeState *e = NULL;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == addr && rs_tab[i].size == size) { e = &rs_tab[i]; break; }
+    int ei = rs_find(addr, size);
+    RangeState *e = ei < 0 ? NULL : &rs_tab[ei];
     if (!e) {
-        if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
+        if (nrs == RS_MAX) {  // table full: the entry bound longest ago makes room (never the whole table at once)
             // Never one bound this frame: the range made again later in the frame gave its later binders another copy
             // than the earlier ones had (#152, vulkan/exec.c) - then it goes in place this once, unrecorded, like every
             // other binder of it this frame. The victim's GPU bytes go back into its original first (rs_write_back).
@@ -3370,6 +3403,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
             }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
             rs_tab[k].copy = rs_tab[k].pristine = 0;
+            rs_idx_del(k);
             e = &rs_tab[k];
         } else e = &rs_tab[nrs++];
         memset(e, 0, sizeof *e);
@@ -3377,6 +3411,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         // list the first dispatch wrote - must share the copy, not rehash an original the CPU hasn't had a frame to
         // touch and settle it in place for good; that left the race on the beach at 4x on an M6)
         e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = renderer_fence_seq();
+        rs_idx_add((int)(e - rs_tab));
         e->cs_bound = cs_slot;
         rs_cpu_wrote[e - rs_tab] = 0, rs_store_frame[e - rs_tab] = 0, rs_hit_inside[e - rs_tab] = 0;
         rs_rewrites[e - rs_tab] = 0;
@@ -7830,6 +7865,7 @@ void renderer_reset(void) {
         if (watch_pages[i].armed) plat_protect(watch_pages[i].page, PLAT_PAGE, PLAT_PROT_RW), watch_pages[i].armed = 0;
     nwatch_pages = 0;
     nrs = 0;
+    memset(rs_idx, 0, sizeof rs_idx);
     snap_ring_off = 0;
     snap_gen++;
     memset((void *)rs_cpu_wrote, 0, sizeof rs_cpu_wrote);

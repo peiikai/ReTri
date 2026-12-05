@@ -3244,9 +3244,49 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
 typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; uint64_t place_frame; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission; place_frame: rs_remake)
-static RangeState rs_tab[512];
-static uint64_t rs_store_frame[512];  // (watch: the frame of the previous CPU write seen on a range's own pages)
+// 2048 entries: the castle grounds bind more than 512 ranges within a few frames (the trees' and the grass's per-object
+// ranges, the 128 KB grass buffers), and the 512-entry table evicted ranges bound a frame before - learned again, the
+// trees glitched (#152, test build 6, GTX 960). Found through a hash index (open addressing, 2x the table).
+#define RS_MAX 2048
+#define RS_IDX 4096
+static RangeState rs_tab[RS_MAX];
+static uint64_t rs_store_frame[RS_MAX];  // (watch: the frame of the previous CPU write seen on a range's own pages)
 static int nrs;
+static uint16_t rs_idx[RS_IDX];  // (an entry's index + 1; 0: empty)
+static uint32_t rs_home(uint64_t addr, uint64_t size) {
+    return (uint32_t)(((addr ^ size * 0x9E3779B97F4A7C15ull) * 0xFF51AFD7ED558CCDull) >> 40) & (RS_IDX - 1);
+}
+static int rs_find(uint64_t addr, uint64_t size) {
+    for (uint32_t i = rs_home(addr, size);; i = (i + 1) & (RS_IDX - 1)) {
+        int k = rs_idx[i] - 1;
+        if (k < 0) return -1;
+        if (rs_tab[k].addr == addr && rs_tab[k].size == size) return k;
+    }
+}
+static void rs_idx_add(int k) {
+    uint32_t i = rs_home(rs_tab[k].addr, rs_tab[k].size);
+    while (rs_idx[i]) i = (i + 1) & (RS_IDX - 1);
+    rs_idx[i] = (uint16_t)(k + 1);
+}
+static void rs_idx_del(int k) {  // (before entry k's key changes; the probe chain closed up behind it)
+    uint32_t i = rs_home(rs_tab[k].addr, rs_tab[k].size);
+    while (rs_idx[i] != k + 1) i = (i + 1) & (RS_IDX - 1);
+    for (uint32_t j = i;;) {
+        j = (j + 1) & (RS_IDX - 1);
+        if (!rs_idx[j]) break;
+        const RangeState *o = &rs_tab[rs_idx[j] - 1];
+        uint32_t h = rs_home(o->addr, o->size);
+        if (i < j ? h > i && h <= j : h > i || h <= j) continue;  // (its home lies between: it stays)
+        rs_idx[i] = rs_idx[j];
+        i = j;
+    }
+    rs_idx[i] = 0;
+}
+static void rs_idx_moved(int from, int to) {  // (entry `from` copied into slot `to`)
+    uint32_t i = rs_home(rs_tab[to].addr, rs_tab[to].size);
+    while (rs_idx[i] != from + 1) i = (i + 1) & (RS_IDX - 1);
+    rs_idx[i] = (uint16_t)(to + 1);
+}
 static int snap_state = -1;        // -1 not decided (the heap not set up yet), 0 off, 1 on
 static uint64_t snap_base;         // heap offset of the ring (on)
 static uint64_t snap_off;          // used bytes of the current half
@@ -3320,6 +3360,7 @@ static void snap_reset(void) {  // (vk_exec_reset: a reboot - the heap is set up
     snap_half_seq[0] = snap_half_seq[1] = 0;
     snap_gen++;
     nrs = 0;
+    memset(rs_idx, 0, sizeof rs_idx);
     sb_eff_on = false;
 }
 static void rs_level_tick(void) {  // (a new level: every range is probed again on its next use)
@@ -3781,12 +3822,12 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         stat_snap_copies++;
         return at;
     }
-    RangeState *e = NULL;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == addr && rs_tab[i].size == size) { e = &rs_tab[i]; break; }
+    int ei = rs_find(addr, size);
+    RangeState *e = ei < 0 ? NULL : &rs_tab[ei];
     uint64_t c;
     if (!e) {
         int k = nrs;
-        if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
+        if (nrs == RS_MAX) {  // table full: the entry bound longest ago makes room (never the whole table at once)
             // Never one bound this frame: its binders so far took its copy or the original, and the range made again
             // later in the frame gave the rest another one - a draw reading a copy taken before the frame's dispatch
             // wrote the original (#152: more than 512 ranges in one frame on entering the castle grounds). Then the
@@ -3801,11 +3842,13 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
                 return addr;
             }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
+            rs_idx_del(k);
         } else nrs++;
         e = &rs_tab[k];
         memset(e, 0, sizeof *e);
         rs_store_frame[e - rs_tab] = 0;
         e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = vk_pending_seq();
+        rs_idx_add(k);
         e->cs_bound = cs_slot;
         if (cs_slot) e->wclass = wclass_bit(snap_slot_class);
         if (!cs_slot) e->mode = RS_COPY, e->draw_bound = true;  // a draw's storage read: copied for good (see above)
@@ -3820,7 +3863,8 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         c = rs_copy_make(e, range_hash(addr, size));
         if (!c) {  // (no copy possible now: the entry is dropped - not probed yet - and the range is created again next time)
             rs_log(e, "no copy now (the ring's other half is still in flight): in place this once", cs_slot, f);
-            if (k != --nrs) { rs_tab[k] = rs_tab[nrs]; rs_store_frame[k] = rs_store_frame[nrs]; }  // (an evicted slot: the last entry moves in)
+            rs_idx_del(k);
+            if (k != --nrs) { rs_tab[k] = rs_tab[nrs]; rs_store_frame[k] = rs_store_frame[nrs]; rs_idx_moved(nrs, k); }  // (an evicted slot: the last entry moves in)
             return addr;
         }
         rs_log(e, cs_slot ? "new: probe" : "new: copy (a draw's storage read)", cs_slot, f);
