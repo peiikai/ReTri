@@ -88,6 +88,18 @@ static int cases(Case *cs) {
         put(c, 0x70, exit_());
         put(c, 0x78, bra(0x78, 0x78, 7, false));
     }
+    {   // if/else pattern from Common.ptcl particle shaders: @!P0 BRA else; <then>; BRA join; else: <else>; join: EXIT
+        Case *c = &cs[n++];
+        *c = (Case){.name = "If/else @!P0 BRA else + BRA join skips dead else case"};
+        prologue(c);
+        put(c, 0x38, bra(0x38, 0x58, 0, true));
+        put(c, 0x48, mov32i(0, ONE));
+        put(c, 0x50, bra(0x50, 0x70, 7, false));
+        put(c, 0x58, NOP);
+        put(c, 0x68, NOP);
+        put(c, 0x70, exit_());
+        put(c, 0x78, bra(0x78, 0x78, 7, false));
+    }
     return n;
 }
 
@@ -151,6 +163,10 @@ int main(int argc, char **argv) {
         if (glsl && !structured && i == 2 && (!strstr(s->msl, "if (p0) {") || strstr(s->msl, "pc = 88u; continue;") ||
                                              strstr(s->msl, "pc = 112u; continue;"))) {
             printf("FAIL %s (%s): forward skips still assign pc\n", cs[i].name, mode);
+            bad++;
+        }
+        if (glsl && !structured && i == 3 && strstr(s->msl, "case 88u:")) {
+            printf("FAIL %s (%s): folded if/else kept dead else case 88u\n", cs[i].name, mode);
             bad++;
         }
         fprintf(o, "static uint case%d(float c) %.*s  return r0;\n}\n", i, (int)(end - start), start);
