@@ -15,7 +15,7 @@ timings in Tested on were measured in Link's Awakening. Re-check a default on Eo
 
 | Default | Where it's on | Tested on | Added | Switch |
 |---|---|---|---|---|
-| Structured shaders (static branch stacks, no jump loop) | Mali, Adreno | PanVK (RK3588), Turnip | #562 | `LARECOMP_VK_STRUCTURE` |
+| Structured shaders (static branch stacks, no jump loop) | Mali, Adreno, NVIDIA | PanVK (RK3588), Turnip; RTX 5070 Ti driver 621.40/621.47 (PC-loop `Common.ptcl` particle vertex shaders lost the device with an invalid instruction pointer; all 7,899 branchy EoW shaders structure cleanly) | #562 | `LARECOMP_VK_STRUCTURE` |
 | Predicated forward skips as an `if` instead of a jump-loop pc assignment | NVIDIA | RTX 5070 Ti, driver 621.40 (32.0.16.2140): the Gerudo boss's spinning attack lost the device with an invalid instruction pointer | | `LARECOMP_VK_BRA_IF` |
 | c1 inlined, hot constant buffer words as push constants | Mali, Adreno | PanVK; Turnip (Adreno 643) | #563, #579 | `LARECOMP_VK_PUSH_CB`, `LARECOMP_VK_INLINE_C1` |
 | Fragment quad shuffles through derivatives (no subgroup operations in fragment shaders) | drivers that list subgroups for compute only (Turnip on Adreno 6xx) | Turnip 26.0 / 26.2, Adreno 650 (Retroid Pocket 5): a GPU hang in Marin and Tarin's house without it | | `LARECOMP_VK_QUAD_DERIV` |
