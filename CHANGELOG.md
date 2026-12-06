@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").
+  It replaces the popup on the first PLAY, and opening the menu hides it.
+
 ### Fixed
 - Windows: `eowrecomp.log` now always shows the latest run. It could stay on an older one.
 - Remove tilt-shift blur: the top of the screen is now sharp too in places that blur by distance, such as the
