@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").
+  It replaces the popup on the first PLAY, and opening the menu hides it.
 - Start screen: the ReTri title is bigger, and shrinks to fit narrow windows.
 
 ### Fixed

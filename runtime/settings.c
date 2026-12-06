@@ -316,7 +316,6 @@ static bool settings_apply(const char *key, const char *val) {
         for (int i = 1; i < N_LANGUAGES; i++)
             if (!strcmp(v, g_language_codes[i])) g_settings.language = i;
     }
-    else if (!strcmp(key, "menu_tip_seen")) g_settings.menu_tip_seen = atoi(val) != 0;
     else if (!strcmp(key, "driver_note_seen")) g_settings.driver_note_seen = atoi(val) != 0;
     else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
@@ -524,7 +523,7 @@ void settings_load(void) {
     FILE *f = fopen(SETTINGS_FILE, "r");
     if (f) {
         char line[256];
-        bool tip_key = false, aspect_key = false;
+        bool aspect_key = false;
         while (fgets(line, sizeof line, f)) {
             line[strcspn(line, "\r\n")] = 0;
             char key[64];
@@ -534,12 +533,10 @@ void settings_load(void) {
             int o = find_override(key);
             if (o >= 0) str_add(&g_ovr[o].file_lines, line);  // (kept for settings_save)
             if (fields != 2 && !value_optional(key)) continue;
-            if (!strcmp(key, "menu_tip_seen")) tip_key = true;
             if (!strcmp(key, "aspect_asked")) aspect_key = true;
             settings_apply(key, val);
         }
         fclose(f);
-        if (!tip_key) g_settings.menu_tip_seen = true;  // (a settings file from before the note: not a first launch)
         if (!aspect_key) g_settings.aspect_asked = true;  // (likewise: the aspect ratio was chosen already)
         LOG("[settings] loaded %s\n", SETTINGS_FILE);
     }
@@ -621,7 +618,6 @@ static void write_settings(FILE *f) {
     fprintf(f, "language = %s\n", g_language_codes[g_settings.language > LANG_AUTO && g_settings.language < N_LANGUAGES
                                                      ? g_settings.language : LANG_AUTO]);
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
-    fprintf(f, "menu_tip_seen = %d\n", g_settings.menu_tip_seen);
     fprintf(f, "driver_note_seen = %d\n", g_settings.driver_note_seen);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
     fprintf(f, "cheat_hearts = %d\ncheat_ammo = %d\ncheat_rupees = %d\n", g_settings.cheat_hearts, g_settings.cheat_ammo,
