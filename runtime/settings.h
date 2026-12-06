@@ -88,6 +88,7 @@ typedef struct {
     bool aspect_asked;   // the start screen's one-time "authentic 16:9 or unlocked?" question was answered
     bool driver_note_seen;  // Android: the start screen's one-time "use a Turnip package" note (Qualcomm's own driver)
     bool onedrive_kept;  // the start screen's OneDrive warning (Windows) was answered with Keep here
+    int crash_reports;   // send crash reports (runtime/crashreport.h): -1 not asked yet, 0 no, 1 yes
     // cheats (runtime/ui/cheats.mm), applied every frame while a save is loaded
     bool cheat_hearts;   // health kept full
     bool cheat_ammo;     // bombs / arrows / magic powder kept full (for the bags Link owns)

@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings > Interface > Skip ReTri Menu: launching goes straight into the game, after the shader preparation.
   The start screen still shows when it has something to set up or ask, and with Quit > Return to Launcher. Off
   by default.
+- Crash reports (macOS, Windows x64, Linux x64): release and nightly builds can send a report when the game crashes,
+  only if you say yes. You're asked once on the start screen; Settings > Interface > Crash reporting changes it.
 
 ### Changed
 - After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").

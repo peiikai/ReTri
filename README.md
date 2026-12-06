@@ -285,6 +285,16 @@ Python 3 (for the dependency script). Details in [docs/android.md](docs/android.
 2. Build: `cd android && ./gradlew assembleDebug` -> `android/app/build/outputs/apk/debug/app-debug.apk`.
 3. Install it on the phone and set up your game files from the start screen. The game code is built on the phone.
 
+### Crash reports
+
+Release and nightly builds can send a report when the game crashes, but only if you say yes. You're asked once at the
+first start, and you can change it any time in Settings > Interface > Crash reporting.
+
+A report holds your operating system version, CPU type, GPU and driver version, the stack trace, file paths (which
+may include your account name) and the game's log, `eowrecomp.log`, with your home folder written as `~`. Game files
+and saves are never sent. Reports go to the project's account on [Sentry](https://sentry.io). Builds you make
+yourself never send anything. macOS, Windows x64 and Linux x64 only.
+
 ### Resuming game-code builds
 
 If the game-code build is cancelled or interrupted, **Resume game code** continues where it stopped. It also resumes
@@ -319,7 +329,7 @@ Thanks also to everyone who reports issues and tests builds. Your logs and scree
   Linux (CC0, `third_party/monocypher/LICENCE.md`)
 - [Sparkle](https://sparkle-project.org) - the macOS app's updater (MIT, `Contents/Resources/Sparkle-LICENSE.txt` in the app)
 - [borealis](https://github.com/encounter/borealis) by Luke Street - its Discord IPC client, adapted for Discord Rich
-  Presence (MIT, `third_party/borealis/LICENSE`)
+  Presence (MIT, `third_party/borealis/LICENSE`); the crash report setup follows its Sentry module, as used by Dusklight
 - [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego
   Gutierrez - the anti-aliasing option (MIT, `third_party/smaa/LICENSE.txt`)
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) - the Windows and Linux upscaler
@@ -360,7 +370,7 @@ ReTri's own code (the recompiler tools, the runtime) is open source under the
 Vulkan Memory Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), the Baloo 2 and BIZ UDPGothic fonts (SIL OFL 1.1), the Hylia Serif font (free, not for profit), the DejaVu Sans font (Bitstream Vera / DejaVu license), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked dynamically, and statically in the iOS app), the
 Zig compiler (MIT; its LLVM / Clang / LLD: Apache 2.0 with LLVM exceptions; its C library headers keep their own
 licenses), the iOS kit's Mach-O linker (LLD as built by the Rust project: Apache 2.0 with LLVM exceptions), miniz
-(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), Sparkle (MIT: the macOS updater), borealis (MIT: the Discord IPC client). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository
+(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), Sparkle (MIT: the macOS updater), borealis (MIT: the Discord IPC client), sentry-native (MIT) and Crashpad (Apache 2.0: opt-in crash reports; their parts' licences in `licenses/sentry-native.txt`, shipped beside the program). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository
 plus the versions in the table (the LGPL libraries can be relinked: `make deps-ios` builds them from source, `make ipa`
 the app), and the game code library it embeds is built from the player's own game files and never shared. The license covers ReTri's code only - it grants
 nothing for Nintendo's game, which you must supply yourself.
@@ -384,6 +394,7 @@ Release builds include these components; their source code for the exact version
 | Baloo 2 font (SemiBold) | 1.640 | SIL OFL 1.1 | https://github.com/EkType/Baloo2 |
 | BIZ UDPGothic font (Regular, Linux and Windows) | 1.05 (Google Fonts) | SIL OFL 1.1 | https://github.com/googlefonts/morisawa-biz-ud-gothic, https://github.com/google/fonts/tree/main/ofl/bizudpgothic |
 | DejaVu Sans font (Book, Bold) | 2.37 | Bitstream Vera license (DejaVu changes public domain) | https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37 |
+| sentry-native with Crashpad (opt-in crash reports: macOS, Windows x64, Linux x64; release and nightly builds) | 0.13.6 | MIT; Crashpad: Apache 2.0; its parts: `licenses/sentry-native.txt` | https://github.com/getsentry/sentry-native/releases/download/0.13.6/sentry-native.zip |
 | SMAA (shader and lookup textures, built in) | 2013 (repository master) | MIT | https://github.com/iryoku/smaa |
 
 The exact build scripts that fetch and build these (with checksums) are in this repository: `tools/build_deps_macos.sh`,
