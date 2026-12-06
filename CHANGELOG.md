@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Start screen: the ReTri title is bigger, and shrinks to fit narrow windows.
+
 ### Fixed
 - Windows: `eowrecomp.log` now always shows the latest run. It could stay on an older one.
 - Remove tilt-shift blur: the top of the screen is now sharp too in places that blur by distance, such as the
