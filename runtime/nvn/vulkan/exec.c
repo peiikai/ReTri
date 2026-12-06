@@ -3243,7 +3243,7 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 #define SNAP_HALF (32ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; uint64_t place_frame; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission; place_frame: rs_remake)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; uint64_t place_frame, sync_frame; } RangeState;  // (sync_frame: rs_sync_gpu; wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission; place_frame: rs_remake)
 // 2048 entries: the castle grounds bind more than 512 ranges within a few frames (the trees' and the grass's per-object
 // ranges, the 128 KB grass buffers), and the 512-entry table evicted ranges bound a frame before - learned again, the
 // trees glitched (#152, test build 6, GTX 960). Found through a hash index (open addressing, 2x the table).
@@ -3437,10 +3437,17 @@ static uint64_t ring_take(uint64_t need) {
 // CPU didn't touch (original == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte, a
 // word both changed in different bytes came out half one, half the other - a float neither wrote (#152: trees jumping
 // and grass flashing after the merge went into the original). Bytes taken.
+// (stats, logged every 600 frames by rs_release_unused: the syncs below, and the words both sides changed - the CPU's
+// kept over the GPU's. Many of those would be the CPU storing back what it read before the GPU's later write)
+extern uint64_t renderer_exec_frame(void);
+static uint64_t rs_stat_sync, rs_stat_sync_wait, rs_stat_sync_busy, rs_stat_merge, rs_stat_both;
 static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
     uint64_t n = 0, i = 0;
-    for (; i + 4 <= size; i += 4)
-        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i + 4 <= size; i += 4) {
+        if (!memcmp(c + i, p + i, 4)) continue;
+        if (!memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+        else rs_stat_both++;
+    }
     for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
     return n;
 }
@@ -3448,6 +3455,7 @@ static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // 
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
     const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
     uint64_t kept = rs_merge_words(o, oc, op, e->size);
+    rs_stat_merge++;
     if (kept) {
         heap_clean(e->addr, e->size);
         static int n;
@@ -3464,10 +3472,22 @@ static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // 
 // at a remake: trees on the water by Jabu Jabu, then trees and grass gone or blinking by the Eternal Forest until a
 // restart (#152, test build 7, RTX 4060; the same before the glitch in test build 6 on a GTX 960). So a reused copy's
 // GPU words go into the original and the pristine image at each frame's first bind, as the Switch's shared memory
-// holds them: a later CPU store of any other value is a change. The GPU may still be writing the copy (a word is read
-// whole; a later write comes in at the next bind). A word the CPU changed meanwhile stays the CPU's, and the hash -
-// of the pristine image - sees it at the next bind.
-static void rs_sync_gpu(RangeState *e) {
+// holds them: a later CPU store of any other value is a change. A word the CPU changed meanwhile stays the CPU's, and
+// the hash - of the pristine image - sees it at the next bind.
+// Only from a copy the GPU is done with (`last`, its previous bind's submission): read while a dispatch was still
+// writing it, the original got half of one frame's state and half of the next, and the trees and grass flickered
+// within two minutes of play (#152, test build 8, RTX 4060; the same with the structured shaders off). A copy bound
+// every frame may never be idle at its first bind: after 60 frames without a sync its last submission is waited for
+// (once a second at most, one wait for every such copy), so the original is never more than a second behind.
+static void rs_sync_gpu(RangeState *e, uint64_t last, uint64_t f) {
+    if (last > vk_completed_seq()) {
+        if (f - e->sync_frame < 60 || last > renderer_issued_seq()) { rs_stat_sync_busy++; return; }
+        wait_why = "storage snapshot (GPU state sync)";
+        vk_wait_seq(last);
+        rs_stat_sync_wait++;
+    }
+    rs_stat_sync++;
+    e->sync_frame = f;
     if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
     uint8_t *o = (uint8_t *)(uintptr_t)e->addr, *p = (uint8_t *)(uintptr_t)e->pristine;
     const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy;
@@ -3497,7 +3517,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     e->copy = at;
     if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
     else e->pristine = 0;
-    e->hash = h, e->gen = snap_gen;
+    e->hash = h, e->gen = snap_gen, e->sync_frame = renderer_exec_frame();
     stat_snap_bytes += e->size;
     stat_snap_copies++;
     return e->copy;
@@ -3611,6 +3631,11 @@ static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of ent
     static uint64_t last;
     if (f - last < 600) return;
     last = f;
+    if (rs_stat_sync || rs_stat_sync_busy || rs_stat_merge)
+        LOG("[snap] GPU state, last 600 frames: %llu syncs (%llu waited), %llu skipped (copy busy), %llu remakes, %llu words both changed (the CPU's kept)\n",
+            (unsigned long long)rs_stat_sync, (unsigned long long)rs_stat_sync_wait, (unsigned long long)rs_stat_sync_busy,
+            (unsigned long long)rs_stat_merge, (unsigned long long)rs_stat_both);
+    rs_stat_sync = rs_stat_sync_wait = rs_stat_sync_busy = rs_stat_merge = rs_stat_both = 0;
     for (int i = 0; i < nrs; i++)
         if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
             rs_tab[i].copy = rs_tab[i].pristine = 0;
@@ -3983,7 +4008,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         break;
     default:  // RS_COPY
         if (h == e->hash && e->copy) {  // unchanged: the copy (maybe GPU-written: its state) is current
-            if (e->pristine) rs_sync_gpu(e);
+            if (e->pristine) rs_sync_gpu(e, last, f);
             return e->copy;
         }
         break;
