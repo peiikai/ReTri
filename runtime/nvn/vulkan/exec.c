@@ -3530,8 +3530,8 @@ static uint8_t wclass_bit(int cls) { return cls == 1 ? 1 : cls == 0 ? 2 : 4; }
 // was recorded - after the storing dispatch was recorded, before the GPU ran it - while that dispatch had written the
 // original: the draw read the range's old contents. EoW's 128 KB instance lists at new addresses after a warp (its
 // culling dispatches write them, the scenery draws read them): stumps, grass and trees drawn at other places, jumping
-// every frame (#200, Windows / AMD). The watch still copies it once the CPU keeps writing its own pages - then every
-// binder, the dispatch too, takes the copy. LARECOMP_OVERLAP_GPU_OUT=0: copied at the draw, as before.
+// every frame (#200, Windows / AMD). Once a draw read it, CPU writes don't make it a copy either (the watch below).
+// LARECOMP_OVERLAP_GPU_OUT=0: copied at the draw, as before.
 static bool gpu_output_read(const RangeState *e) {
     static int on = -1;
     if (on < 0) { const char *v = getenv("LARECOMP_OVERLAP_GPU_OUT"); on = !v || atoi(v) != 0; }
@@ -3747,6 +3747,16 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         // cave (Windows / AMD). The light / exposure lists the CPU rewrites every frame are copied 30 frames after
         // their first write (on the logo screens).
         if (e->wclass != 2 && f - e->wrun < 30) { rs_store_frame[k] = f; return addr; }
+        // A GPU output a draw reads stays in place even so, as renderer.m's g_gw ranges do (gw_hit comes before its watch).
+        // EoW's CPU writes into the 128 KB instance lists too, on pages of their own: copied, a list's copy was remade
+        // from the original whenever the CPU's bytes changed, with the bytes the GPU had written before kept over them -
+        // after a few minutes the ground drew flat bright green, later the picture hazy (#200, Windows / AMD).
+        if (e->draw_bound && gpu_output_read(e)) {
+            rs_store_frame[k] = f;
+            static int logged;
+            if (logged++ < 32) rs_log(e, "stays in place (CPU writes keep coming, but a draw reads what a program stores)", cs_slot, f);
+            return addr;
+        }
         e->mode = RS_COPY;
         {   // (written on a page wholly its own: the CPU rewrites the range itself - its allocation's other ranges count its pages now)
             uint64_t p1 = (addr + WATCH_PAGE - 1) & ~(WATCH_PAGE - 1), pe = (addr + size) & ~(WATCH_PAGE - 1);
