@@ -3525,6 +3525,18 @@ static int snap_slot_class = -1;  // (snap_apply: the class of the compute slot 
 static bool st_cs_stores;         // (the dispatch being recorded: its program stores - STG - at all)
 // wclass bits of a range: 1 bound in a slot its program stores into, 2 in a slot it doesn't, 4 in a slot not known yet
 static uint8_t wclass_bit(int cls) { return cls == 1 ? 1 : cls == 0 ? 2 : 4; }
+// A draw's storage read of a range a program stores into (wclass 1) that is in place, its pages watched: it stays in
+// place, as renderer.m's draws read the compute-written ranges (g_gw). Copied there, the copy was taken when the draw
+// was recorded - after the storing dispatch was recorded, before the GPU ran it - while that dispatch had written the
+// original: the draw read the range's old contents. EoW's 128 KB instance lists at new addresses after a warp (its
+// culling dispatches write them, the scenery draws read them): stumps, grass and trees drawn at other places, jumping
+// every frame (#200, Windows / AMD). The watch still copies it once the CPU keeps writing its own pages - then every
+// binder, the dispatch too, takes the copy. LARECOMP_OVERLAP_GPU_OUT=0: copied at the draw, as before.
+static bool gpu_output_read(const RangeState *e) {
+    static int on = -1;
+    if (on < 0) { const char *v = getenv("LARECOMP_OVERLAP_GPU_OUT"); on = !v || atoi(v) != 0; }
+    return on && (e->wclass & 1) && e->cs_bound && watch_on();
+}
 
 // A watched range under 256 bytes (a parameter block) on the page at plo, other than e (watch_check)
 static bool watch_small_mate(const RangeState *e, uint64_t plo) {
@@ -3689,7 +3701,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
     if (e->frame == f) {  // (bound again this frame)
         if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);
-        if (e->mode == RS_PLACE && cs_slot) return addr;
+        if (e->mode == RS_PLACE && (cs_slot || gpu_output_read(e))) return addr;
         if (!cs_slot && e->mode != RS_COPY) {  // (a draw's storage read of a range probed / settled in place this frame: copied for good)
             e->mode = RS_COPY;
             rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
@@ -3712,7 +3724,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);  // (how its program uses the slot: the GPU's report)
     e->level = rs_level_gen;
     e->frame = f;
-    if (!cs_slot && e->mode != RS_COPY) {  // a draw reads it as storage: copied for good (see above)
+    if (!cs_slot && e->mode != RS_COPY && !(e->mode == RS_PLACE && gpu_output_read(e))) {  // a draw reads it as storage: copied for good (see above)
         e->mode = RS_COPY;
         rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
         c = rs_copy_make(e, range_hash(addr, size));
