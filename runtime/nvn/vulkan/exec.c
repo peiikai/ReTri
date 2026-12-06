@@ -673,8 +673,9 @@ static bool gwp_on(void) {
 // offset within 256 bytes, so a bind at a 256-byte boundary stays aligned. Where no copy could be made (the lazy heap
 // chunks) the wait above stays. LARECOMP_VK_GW_COPY=0: always the wait.
 #define GWC_N 256
-// A copy is good for the submission it was recorded in only: its ring chunk is recycled once that submission is done
-// (vk_transient; a later bind doesn't hold the chunk), and by then the game's CPU may have rewritten the range. Kept
+// A copy is good for the submission it was recorded in only (and the next one after begin_pass's chunk submit:
+// gwc_carry): its ring chunk is recycled once that submission is done (vk_transient; a later bind doesn't hold the
+// chunk), and by then the game's CPU may have rewritten the range. Kept
 // across submissions until a flush, they were bound from reused memory on an RTX 3080 Ti: EoW's opening dungeon black
 // or streaked (frames ~1650-1860) where a range a dispatch stored to earlier was read without a dispatch since.
 static struct { uint64_t addr, size, seq; VkBuffer buf; VkDeviceSize off; } gwc[GWC_N];
@@ -933,6 +934,24 @@ VkSpan vk_transient_copy(const void *data, uint64_t size, uint64_t align) {
     VkSpan s = vk_transient(size ? size : 16, align);
     if (size) memcpy(s.ptr, data, size);
     return s;
+}
+
+// (gwc) begin_pass ended the submission in the middle of a list (its chunks of passes): this list's GPU copies of
+// dispatch results go on into the next submission, their ring chunks held until that one is done too. The copies
+// were recorded before the submit, so the queue runs them before anything after it. A draw that opened a pass waits
+// (gwp_wait) or picks its copies before begin_pass, and builds its sets after it: with the copies left behind it got
+// a copy of guest memory, taken before the dispatch had run. EoW's shadow pass: its first caster read the shadow
+// matrix block as guest memory held it before the cascade dispatch had run whenever the pass started a new chunk, so
+// one object's shadow came and went with the camera (#195, RTX 4060 laptop; LARECOMP_VK_GW_COPY=0 hid it).
+static void gwc_carry(uint64_t from) {
+    uint64_t to = vk_pending_seq();
+    if (to == from) return;  // (nothing was submitted)
+    for (int j = 0; j < ngwc; j++) {
+        if (gwc[j].seq != from) continue;
+        gwc[j].seq = to;
+        for (int i = 0; i < nchunks; i++)
+            if (chunks[i].buf == gwc[j].buf && chunks[i].seq < to) chunks[i].seq = to;
+    }
 }
 
 // Per-draw constants that usually repeat the previous draw's (scale table, tint, driver constants): reuse that copy
@@ -1661,7 +1680,11 @@ static void begin_pass(void) {
             if (!logged) { logged = true; LOG("[vk] submission chunks off: the guest heap is one userptr import (AMD)\n"); }
             c = 0;
         }
-        if (c > 0 && ++passes_in_sub >= c) renderer_submit();
+        if (c > 0 && ++passes_in_sub >= c) {
+            uint64_t was = vk_pending_seq();
+            renderer_submit();
+            gwc_carry(was);  // (the draw opening this pass binds the copies it was checked against)
+        }
     }
     st.rt_dirty = false;
     VkCommandBuffer cb = vk_cmd();
