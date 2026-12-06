@@ -1447,10 +1447,12 @@ void vk_exec_init(void) {
         sa ? "LARECOMP_VK_STACK_ARRAYS" : "default for this GPU");
     // Structured shaders (static branch stacks + goto elimination instead of the pc-loop, translate.c) by default on
     // Mali, Adreno, and NVIDIA (all 7899 branchy EoW shaders resolve cleanly; RTX 50 driver 621.40/621.47 faults with
-    // an invalid IP in Common.ptcl particle vertex shaders under the pc-loop). LARECOMP_VK_STATIC_STACKS=0 /
-    // LARECOMP_VK_STRUCTURE=0 turn them off, =1 on anywhere.
+    // an invalid IP in Common.ptcl particle vertex shaders under the pc-loop), and Intel: the pc-loop keeps every guest
+    // register live across the whole shader, and #210's UHD Graphics (i3-1215U, Windows driver 101.7088) needed 20-45 ms
+    // of GPU time per frame at half resolution, where an emulator with structured shaders holds 30 fps at full.
+    // LARECOMP_VK_STATIC_STACKS=0 / LARECOMP_VK_STRUCTURE=0 turn them off, =1 on anywhere.
     maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143 ||
-                              g_vk.props.vendorID == 0x10DE;  // (Arm, Qualcomm, NVIDIA)
+                              g_vk.props.vendorID == 0x10DE || g_vk.props.vendorID == 0x8086;  // (Arm, Qualcomm, NVIDIA, Intel)
     const char *se = getenv("LARECOMP_VK_STRUCTURE");
     LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
         se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
