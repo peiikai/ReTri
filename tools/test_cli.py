@@ -99,16 +99,25 @@ with tempfile.TemporaryDirectory() as t:
     # RecompLauncher keeps our stderr as its game output: the log is still written (Windows: next to the exe; Linux:
     # the data folder), and every line of it reaches that stream too. (macOS: only the .app writes a log; RecompLauncher
     # has no macOS build.)
+    # The Windows log is named after the process that writes it. When Windows has put something in the guest's
+    # address range, the app starts itself again (main.c reserve_guest_space) before it opens the log, so the log
+    # carries the new process's id, not p.pid: take the log that this run added. The second run forces that restart.
+    # (A "-0" log is not this run's: keep_legacy_log's copy of an eowrecomp.log whose session log was deleted, as
+    # the first run's is here.)
     if sys.platform != 'darwin':
-        p = subprocess.Popen([str(EXE), '--data-dir', str(d), '--list-settings'], env=dict(base, RECOMPLAUNCHER='1'),
-                             cwd=t, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        out, err = p.communicate(timeout=120)
-        logs = list(EXE.parent.glob(f'eowrecomp-backup-*-{p.pid}.log')) if os.name == 'nt' else [d / 'eowrecomp.log']
-        text = logs[0].read_text(errors='replace') if logs and logs[0].exists() else ''
-        check('RecompLauncher: the log is written', '[paths] data: ' in text, [str(l) for l in logs])
-        check('... and the launcher gets the same lines', err == text, err[-300:] + ' / ' + text[-300:])
-        for log in logs:
-            log.unlink(missing_ok=True)
+        for name, extra in (('', {}), (' (started again)', {'LARECOMP_REEXEC_FORCE': '1'})):
+            before = set(EXE.parent.glob('eowrecomp-backup-*.log')) if os.name == 'nt' else set()
+            p = subprocess.Popen([str(EXE), '--data-dir', str(d), '--list-settings'],
+                                 env=dict(base, RECOMPLAUNCHER='1', **extra),
+                                 cwd=t, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            out, err = p.communicate(timeout=120)
+            added = sorted(set(EXE.parent.glob('eowrecomp-backup-*.log')) - before) if os.name == 'nt' else []
+            logs = [l for l in added if not l.name.endswith('-0.log')] if os.name == 'nt' else [d / 'eowrecomp.log']
+            text = logs[0].read_text(errors='replace') if len(logs) == 1 and logs[0].exists() else ''
+            check('RecompLauncher' + name + ': the log is written', '[paths] data: ' in text, [str(l) for l in logs])
+            check('... and the launcher gets the same lines', err == text, err[-300:] + ' / ' + text[-300:])
+            for log in added + logs:
+                log.unlink(missing_ok=True)
 
     # --new-data-dir (RecompLauncher's profile): a new player's data goes there; a player with data already keeps it
     normal, new = t / 'platform-home', t / 'new'
