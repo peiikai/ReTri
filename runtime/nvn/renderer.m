@@ -2891,7 +2891,7 @@ static void bind_textures(int stage, ShaderInfo *si) {
 // (#152, vulkan/exec.c). The top 64 MB of the heap range, under EoW's ~3.15 GB heap.
 #define SNAP_RING (64u << 20)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, place_frame, sync_frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission; place_frame: rs_remake_in_place; sync_frame: rs_sync_gpu)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, place_frame; uint32_t gen, level; uint8_t mode; bool cs_bound, draw_bound; } RangeState;  // (seq: its last bind's submission; place_frame: rs_remake_in_place)
 // 2048 entries, found through a hash index: the castle grounds bind more than 512 ranges within a few frames, and the
 // 512-entry table evicted ranges bound a frame before (#152, vulkan/exec.c).
 #define RS_MAX 2048
@@ -3019,38 +3019,8 @@ static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // 
     if (kept) { static int n; if (n++ < 20 || ENV("LARECOMP_LOG_BINDS")) LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame()); }
     return kept;
 }
-// A reused copy's GPU words go into the original and the pristine image at each frame's first bind, as the Switch's
-// shared memory holds them: kept only in the copy, a CPU reset to the value the original held since the last remake
-// changed nothing the hash sees, and the next remake kept the GPU's stale word (#152, vulkan/exec.c rs_sync_gpu: trees
-// on the water, then trees and grass gone after a long play). A word the CPU changed meanwhile stays the CPU's, and
-// the hash - of the pristine image - sees it at the next bind. Only from a copy the GPU is done with (its previous
-// bind's command buffer, rs_last_seq): read mid-dispatch, the original got half of one frame's state and half of the
-// next (#152, vulkan/exec.c rs_sync_gpu: flicker within two minutes). After 60 frames without a sync that command
-// buffer is waited for, if committed.
 static bool rs_seq_done(uint64_t seq);
 static uint64_t rs_last_seq;  // (snap_storage: the entry's seq before this bind)
-static void rs_sync_gpu(RangeState *e, uint64_t f) {
-    if (!rs_seq_done(rs_last_seq)) {
-        if (f - e->sync_frame < 60) return;
-        pthread_mutex_lock(&cb_lock);
-        bool committed = rs_last_seq <= submit_seq;
-        pthread_mutex_unlock(&cb_lock);
-        if (!committed) return;
-        renderer_wait_seq_now(rs_last_seq);
-    }
-    e->sync_frame = f;
-    uint8_t *o = (uint8_t *)(uintptr_t)e->addr, *p = (uint8_t *)(uintptr_t)e->pristine;
-    const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy;
-    if (!memcmp(c, p, e->size)) return;
-    uint64_t i = 0;
-    for (; i + 4 <= e->size; i += 4) {
-        if (!memcmp(c + i, p + i, 4)) continue;
-        if (!memcmp(o + i, p + i, 4)) memcpy(o + i, c + i, 4);
-        memcpy(p + i, c + i, 4);
-    }
-    for (; i < e->size; i++) if (c[i] != p[i]) { if (o[i] == p[i]) o[i] = c[i]; p[i] = c[i]; }
-    e->hash = range_hash(e->pristine, e->size);
-}
 static uint64_t rs_remake_in_place(RangeState *e, uint64_t h) {
     extern uint64_t renderer_exec_frame(void);
     uint64_t f = renderer_exec_frame();
@@ -3092,7 +3062,7 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     e->copy = at;
     if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
     else e->pristine = 0;
-    e->hash = h, e->gen = snap_gen, e->sync_frame = renderer_exec_frame();
+    e->hash = h, e->gen = snap_gen;
     return e->copy;
 }
 // A copy a compute dispatch binds holds the GPU's writes into the game's memory, and only the copy does: the original
@@ -3514,10 +3484,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
                 LOG("[snap] copied %llx+%llu at frame %llu: original %s, copy %s (%s bind)\n", (unsigned long long)addr, (unsigned long long)size, (unsigned long long)f,
                     h == e->hash ? "unchanged" : "CHANGED", !e->copy ? "released" : hc == e->hash ? "unchanged" : "GPU-written", cs_slot ? "compute" : "draw"); } }
         }
-        if (h == e->hash && e->copy) {  // unchanged: the copy (maybe GPU-written: its state) is current
-            if (e->pristine) rs_sync_gpu(e, f);
-            return e->copy;
-        }
+        if (h == e->hash && e->copy) return e->copy;  // unchanged: the copy (maybe GPU-written: its state) is current
         return rs_copy_make(e, h);
     }
 }
