@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows and Linux: NVIDIA RTX 50 cards no longer crash (device lost) with some particle effects, such as
   lighting a fire in the northern Zora camp (#197).
 - Windows and Linux: Intel graphics run much faster (#210). The shader cache is rebuilt once on first start.
+- Windows and Linux: AMD graphics run faster, most on integrated graphics (#137). The shader cache is rebuilt once
+  on first start.
 - Windows and Linux: trees and grass no longer pop in and out around Hyrule Castle and in other busy places, and
   cut grass no longer flashes back (#152).
 
