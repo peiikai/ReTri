@@ -673,8 +673,9 @@ static bool gwp_on(void) {
 // offset within 256 bytes, so a bind at a 256-byte boundary stays aligned. Where no copy could be made (the lazy heap
 // chunks) the wait above stays. LARECOMP_VK_GW_COPY=0: always the wait.
 #define GWC_N 256
-// A copy is good for the submission it was recorded in only: its ring chunk is recycled once that submission is done
-// (vk_transient; a later bind doesn't hold the chunk), and by then the game's CPU may have rewritten the range. Kept
+// A copy is good for the submission it was recorded in only (and the next one after begin_pass's chunk submit:
+// gwc_carry): its ring chunk is recycled once that submission is done (vk_transient; a later bind doesn't hold the
+// chunk), and by then the game's CPU may have rewritten the range. Kept
 // across submissions until a flush, they were bound from reused memory on an RTX 3080 Ti: EoW's opening dungeon black
 // or streaked (frames ~1650-1860) where a range a dispatch stored to earlier was read without a dispatch since.
 static struct { uint64_t addr, size, seq; VkBuffer buf; VkDeviceSize off; } gwc[GWC_N];
@@ -933,6 +934,24 @@ VkSpan vk_transient_copy(const void *data, uint64_t size, uint64_t align) {
     VkSpan s = vk_transient(size ? size : 16, align);
     if (size) memcpy(s.ptr, data, size);
     return s;
+}
+
+// (gwc) begin_pass ended the submission in the middle of a list (its chunks of passes): this list's GPU copies of
+// dispatch results go on into the next submission, their ring chunks held until that one is done too. The copies
+// were recorded before the submit, so the queue runs them before anything after it. A draw that opened a pass waits
+// (gwp_wait) or picks its copies before begin_pass, and builds its sets after it: with the copies left behind it got
+// a copy of guest memory, taken before the dispatch had run. EoW's shadow pass: its first caster read the shadow
+// matrix block as guest memory held it before the cascade dispatch had run whenever the pass started a new chunk, so
+// one object's shadow came and went with the camera (#195, RTX 4060 laptop; LARECOMP_VK_GW_COPY=0 hid it).
+static void gwc_carry(uint64_t from) {
+    uint64_t to = vk_pending_seq();
+    if (to == from) return;  // (nothing was submitted)
+    for (int j = 0; j < ngwc; j++) {
+        if (gwc[j].seq != from) continue;
+        gwc[j].seq = to;
+        for (int i = 0; i < nchunks; i++)
+            if (chunks[i].buf == gwc[j].buf && chunks[i].seq < to) chunks[i].seq = to;
+    }
 }
 
 // Per-draw constants that usually repeat the previous draw's (scale table, tint, driver constants): reuse that copy
@@ -1426,10 +1445,14 @@ void vk_exec_init(void) {
     maxwell_glsl_stack_vars = sa ? atoi(sa) == 0 : g_vk.props.vendorID == 0x8086;
     LOG("[vk] shader branch stacks as %s (%s)\n", maxwell_glsl_stack_vars ? "variables" : "arrays",
         sa ? "LARECOMP_VK_STACK_ARRAYS" : "default for this GPU");
-    // Structured shaders (static branch stacks + goto elimination instead of the pc-loop, translate.c) by default where
-    // they were measured: Mali (Arm's driver, Mesa's PanVK) and Adreno (Turnip). LARECOMP_VK_STATIC_STACKS=1
-    // LARECOMP_VK_STRUCTURE=1 turn them on elsewhere, =0 off anywhere.
-    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143;  // (Arm, Qualcomm)
+    // Structured shaders (static branch stacks + goto elimination instead of the pc-loop, translate.c) by default on
+    // Mali, Adreno, and NVIDIA (all 7899 branchy EoW shaders resolve cleanly; RTX 50 driver 621.40/621.47 faults with
+    // an invalid IP in Common.ptcl particle vertex shaders under the pc-loop), and Intel: the pc-loop keeps every guest
+    // register live across the whole shader, and #210's UHD Graphics (i3-1215U, Windows driver 101.7088) needed 20-45 ms
+    // of GPU time per frame at half resolution, where an emulator with structured shaders holds 30 fps at full.
+    // LARECOMP_VK_STATIC_STACKS=0 / LARECOMP_VK_STRUCTURE=0 turn them off, =1 on anywhere.
+    maxwell_glsl_structured = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143 ||
+                              g_vk.props.vendorID == 0x10DE || g_vk.props.vendorID == 0x8086;  // (Arm, Qualcomm, NVIDIA, Intel)
     const char *se = getenv("LARECOMP_VK_STRUCTURE");
     LOG("[vk] structured shaders %s (%s)\n", (se ? atoi(se) != 0 : maxwell_glsl_structured) ? "on" : "off",
         se ? "LARECOMP_VK_STRUCTURE" : "default for this GPU");
@@ -1659,7 +1682,11 @@ static void begin_pass(void) {
             if (!logged) { logged = true; LOG("[vk] submission chunks off: the guest heap is one userptr import (AMD)\n"); }
             c = 0;
         }
-        if (c > 0 && ++passes_in_sub >= c) renderer_submit();
+        if (c > 0 && ++passes_in_sub >= c) {
+            uint64_t was = vk_pending_seq();
+            renderer_submit();
+            gwc_carry(was);  // (the draw opening this pass binds the copies it was checked against)
+        }
     }
     st.rt_dirty = false;
     VkCommandBuffer cb = vk_cmd();
@@ -3212,13 +3239,56 @@ static VkSpan rscale_dedupe(int sg, const float rs[66][4], int nt) {
 // into a copy survive; a copy unused for 10 s is released. At ~100 KB a frame that wait is long satisfied; a half
 // filling within one submission (not a real case) binds the original for that draw.
 // LARECOMP_OVERLAP_SNAP=0: off (everything in place, as before: shows the race).
-#define SNAP_HALF (8ull << 20)
+// Size: around Hyrule Castle the game's 128 KB buffers that compute dispatches read and the CPU rewrites are copies,
+// 44-66 of them at once, each with its pristine image: 11-17 MB of live copies, more than the 16 MB the ring had - it
+// ran full, and the remakes that found no room took the original (#152, GTX 960). 64 MB, committed on Windows.
+#define SNAP_HALF (32ull << 20)
 #define SNAP_RING (2 * SNAP_HALF)
 enum { RS_PROBE, RS_COPY, RS_PLACE };
-typedef struct { uint64_t addr, size, copy, pristine, hash, frame, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage)
-static RangeState rs_tab[512];
-static uint64_t rs_store_frame[512];  // (watch: the frame of the previous CPU write seen on a range's own pages)
+typedef struct { uint64_t addr, size, copy, pristine, hash, frame, seq, wrun, seg_hash[3]; uint32_t gen, level, wgen, looks; uint8_t mode, gpu_parts, wclass, rewrites; bool cs_bound, draw_bound; uint64_t place_frame; } RangeState;  // (wgen, seg_hash, looks, gpu_parts, wclass: watch_check; pristine: rs_copy_make; rewrites: watch_cpu_in_allocation; wrun: snap_storage; seq: its last bind's submission; place_frame: rs_remake)
+// 2048 entries: the castle grounds bind more than 512 ranges within a few frames (the trees' and the grass's per-object
+// ranges, the 128 KB grass buffers), and the 512-entry table evicted ranges bound a frame before - learned again, the
+// trees glitched (#152, test build 6, GTX 960). Found through a hash index (open addressing, 2x the table).
+#define RS_MAX 2048
+#define RS_IDX 4096
+static RangeState rs_tab[RS_MAX];
+static uint64_t rs_store_frame[RS_MAX];  // (watch: the frame of the previous CPU write seen on a range's own pages)
 static int nrs;
+static uint16_t rs_idx[RS_IDX];  // (an entry's index + 1; 0: empty)
+static uint32_t rs_home(uint64_t addr, uint64_t size) {
+    return (uint32_t)(((addr ^ size * 0x9E3779B97F4A7C15ull) * 0xFF51AFD7ED558CCDull) >> 40) & (RS_IDX - 1);
+}
+static int rs_find(uint64_t addr, uint64_t size) {
+    for (uint32_t i = rs_home(addr, size);; i = (i + 1) & (RS_IDX - 1)) {
+        int k = rs_idx[i] - 1;
+        if (k < 0) return -1;
+        if (rs_tab[k].addr == addr && rs_tab[k].size == size) return k;
+    }
+}
+static void rs_idx_add(int k) {
+    uint32_t i = rs_home(rs_tab[k].addr, rs_tab[k].size);
+    while (rs_idx[i]) i = (i + 1) & (RS_IDX - 1);
+    rs_idx[i] = (uint16_t)(k + 1);
+}
+static void rs_idx_del(int k) {  // (before entry k's key changes; the probe chain closed up behind it)
+    uint32_t i = rs_home(rs_tab[k].addr, rs_tab[k].size);
+    while (rs_idx[i] != k + 1) i = (i + 1) & (RS_IDX - 1);
+    for (uint32_t j = i;;) {
+        j = (j + 1) & (RS_IDX - 1);
+        if (!rs_idx[j]) break;
+        const RangeState *o = &rs_tab[rs_idx[j] - 1];
+        uint32_t h = rs_home(o->addr, o->size);
+        if (i < j ? h > i && h <= j : h > i || h <= j) continue;  // (its home lies between: it stays)
+        rs_idx[i] = rs_idx[j];
+        i = j;
+    }
+    rs_idx[i] = 0;
+}
+static void rs_idx_moved(int from, int to) {  // (entry `from` copied into slot `to`)
+    uint32_t i = rs_home(rs_tab[to].addr, rs_tab[to].size);
+    while (rs_idx[i] != from + 1) i = (i + 1) & (RS_IDX - 1);
+    rs_idx[i] = (uint16_t)(to + 1);
+}
 static int snap_state = -1;        // -1 not decided (the heap not set up yet), 0 off, 1 on
 static uint64_t snap_base;         // heap offset of the ring (on)
 static uint64_t snap_off;          // used bytes of the current half
@@ -3285,13 +3355,15 @@ static bool snap_on(void) {
     return snap_state;
 }
 static uint64_t snap_ring_end(void) { return snap_on() ? snap_base + SNAP_RING : 0; }  // (heap offset; 0: no ring)
+static int nvgw;  // (snap_storage's GPU-written ranges, vgw)
 static void snap_reset(void) {  // (vk_exec_reset: a reboot - the heap is set up again, its pages replaced)
     snap_state = -1;
     snap_base = snap_off = 0;
     snap_half = 0;
     snap_half_seq[0] = snap_half_seq[1] = 0;
     snap_gen++;
-    nrs = 0;
+    nrs = 0, nvgw = 0;
+    memset(rs_idx, 0, sizeof rs_idx);
     sb_eff_on = false;
 }
 static void rs_level_tick(void) {  // (a new level: every range is probed again on its next use)
@@ -3360,27 +3432,46 @@ static uint64_t ring_take(uint64_t need) {
 // CPU didn't (original == pristine) keeps the GPU's value; everything else is the original's, the CPU's write winning
 // where both changed (its write is the later one, as in place). Draw-only copies have no GPU state and no image.
 // A copy of e's range in the ring: its guest address, or 0 when none can be made now
+// The GPU's kept bytes go into the original too, and the new pristine image is the merged result: kept only in the
+// copy, a byte the GPU changed once stayed the GPU's until the CPU stored a different value there - a CPU reset to
+// the value the original already held (the grass state when the game reloads the castle area) never took, so the
+// GPU's state from before the teleport came back (#152: fine on the first walk, popping after a teleport back).
+// The merge rule, per 4-byte word (the GPU's stores are words): a word the GPU changed (copy != pristine) that the
+// CPU didn't touch (original == pristine) takes the GPU's word; any CPU change keeps the CPU's whole word. Per byte, a
+// word both changed in different bytes came out half one, half the other - a float neither wrote (#152: trees jumping
+// and grass flashing after the merge went into the original). Bytes taken.
+static uint64_t rs_merge_words(uint8_t *o, const uint8_t *c, const uint8_t *p, uint64_t size) {
+    uint64_t n = 0, i = 0;
+    for (; i + 4 <= size; i += 4)
+        if (memcmp(c + i, p + i, 4) && !memcmp(o + i, p + i, 4)) { memcpy(o + i, c + i, 4); n += 4; }
+    for (; i < size; i++) if (c[i] != p[i] && o[i] == p[i]) { o[i] = c[i]; n++; }
+    return n;
+}
+static uint64_t rs_merge_gpu(RangeState *e, uint64_t old, uint64_t old_p) {  // (bytes taken; the hash follows)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
+    const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
+    uint64_t kept = rs_merge_words(o, oc, op, e->size);
+    if (kept) {
+        heap_clean(e->addr, e->size);
+        static int n;
+        extern uint64_t renderer_exec_frame(void);
+        if (n++ < 20 || getenv("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame());
+    }
+    return kept;
+}
 static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     bool keep = e->cs_bound;
     uint64_t old = e->copy, old_p = e->pristine;
     uint64_t at = ring_take((e->size * (keep ? 2 : 1) + 255) & ~255ull);
     if (!at) return 0;
+    if (keep && old && old_p && heap_noncoherent()) plat_cache_op(old, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
+    if (keep && old && old_p && rs_merge_gpu(e, old, old_p)) h = range_hash(e->addr, e->size);
     uint8_t *dst = (uint8_t *)(uintptr_t)at;
     const uint8_t *src = (const uint8_t *)(uintptr_t)e->addr;
     memcpy(dst, src, e->size);
-    if (keep && old && old_p) {
-        const uint8_t *oc = (const uint8_t *)(uintptr_t)old, *op = (const uint8_t *)(uintptr_t)old_p;
-        uint64_t kept = 0;
-        for (uint64_t i = 0; i < e->size; i++) if (oc[i] != op[i] && src[i] == op[i]) { dst[i] = oc[i]; kept++; }
-        if (kept) {
-            static int n;
-            extern uint64_t renderer_exec_frame(void);
-            if (n++ < 20 || getenv("LARECOMP_LOG_BINDS"))
-                LOG("[snap] %llx+%llu remade: %llu bytes of the GPU's kept (frame %llu)\n", (unsigned long long)e->addr,
-                    (unsigned long long)e->size, (unsigned long long)kept, (unsigned long long)renderer_exec_frame());
-        }
-    }
-    heap_clean(at, e->size);  // (with the GPU's kept bytes in)
+    heap_clean(at, e->size);
     e->copy = at;
     if (keep) { e->pristine = at + e->size; memcpy((void *)(uintptr_t)e->pristine, src, e->size); }
     else e->pristine = 0;
@@ -3389,11 +3480,118 @@ static uint64_t rs_copy_make(RangeState *e, uint64_t h) {
     stat_snap_copies++;
     return e->copy;
 }
+// A copy a compute dispatch binds holds the GPU's writes into the game's memory, and only the copy does: the original
+// keeps what the CPU last put there. Dropped as it was (its entry evicted from a full table, or the copy released
+// after 10 s unused), the range's next use took the original again, and the game's GPU-kept data went back to what
+// it was when the copy was first made - minutes old. Around Hyrule Castle (after the Ganon echo) the game's 128 KB
+// buffers that the GPU and the CPU both write held 4-27 KB of the GPU's bytes only in their copies; the castle binds
+// more ranges than the table holds, so they were evicted every few seconds: trees and grass popped in and out and
+// cut grass flashed back (#152, GTX 960). So a dropped copy's GPU bytes go back into the original first, by
+// rs_copy_make's rule: a byte the GPU changed (copy != pristine) that the CPU didn't (original == pristine) takes the
+// GPU's value. That needs the GPU done with the copy (e->seq, the submission of its last bind): waited for when
+// `wait` and already queued; otherwise false, and the copy is kept. The store is the CPU's to the page write
+// tracking (watch_check): a range sharing those pages may count it once, the safe side (copied).
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f) {
+    if (!e->copy || !e->pristine) return true;  // (no GPU state: in place, or a draw-only copy)
+    if (e->seq > vk_completed_seq()) {
+        if (!wait || e->seq > renderer_issued_seq()) return false;
+        wait_why = "storage snapshot write-back";
+        vk_wait_seq(e->seq);
+    }
+    // Unbound for 10 s: dropped without a write-back. The game may have freed the range and put other data there; the
+    // GPU's words went in wherever the new data matched the old pristine image (zeros, mostly), and a long play
+    // corrupted the game's memory - a draw read its indices from outside the game's address space (#152, test build 5,
+    // RTX 4060, after 30 minutes). A range in use is bound within 600 frames; one coming back after that starts again
+    // from its original.
+    if (f - e->frame > 600) return true;
+    if (heap_noncoherent()) plat_cache_op(e->copy, e->size * 2, true);  // (the GPU's writes, not stale CPU lines)
+    uint8_t *o = (uint8_t *)(uintptr_t)e->addr;
+    const uint8_t *c = (const uint8_t *)(uintptr_t)e->copy, *p = (const uint8_t *)(uintptr_t)e->pristine;
+    uint64_t n = rs_merge_words(o, c, p, e->size);
+    if (n) {
+        heap_clean(e->addr, e->size);
+        static int logged;
+        extern uint64_t renderer_exec_frame(void);
+        if (logged++ < 20 || getenv("LARECOMP_LOG_BINDS"))
+            LOG("[snap] %llx+%llu %s: %llu bytes of the GPU's written back (frame %llu)\n", (unsigned long long)e->addr,
+                (unsigned long long)e->size, why, (unsigned long long)n, (unsigned long long)renderer_exec_frame());
+    }
+    return true;
+}
+// A copy of e's range made again (or for the first time) at a bind: rs_copy_make, and what every binder of the range
+// takes for the rest of the frame when the ring has no room (full of live copies, or its other half still being
+// recorded). Taking the original then, while the entry kept its old copy, split the frame: the dispatch that found no
+// room wrote the original and the frame's later draws read the old copy (e->frame == f: e->copy), minutes old - trees
+// and grass popped in and out and cut grass flashed back around Hyrule Castle (#152; the copy ring full there, with
+// the snapshots off it was fine). So the old copy is made current where it is: once the GPU is done with it (its last
+// bind's submission, `last`, waited for if queued) the CPU's changes go into it by rs_copy_make's merge rule; with
+// that submission still being recorded the old copy as it is, the CPU's changes waiting for the next frame. No copy
+// yet: the original, for every binder this frame (place_frame).
+// The first copy of a range a dispatch wrote in place takes the GPU's writes too: made once its last bind's
+// submission is done (waited for if queued), not from the original's bytes before them.
+// A remade copy with the GPU's state merges the old copy (rs_copy_make), so the GPU must be done with it too: read
+// while the previous frame's dispatch was still writing it, the merge took the GPU's state from a frame before, and
+// the late writes landed in a copy no longer used - the GPU's state one frame back for good (#152: the big trees and
+// their shadows blinking on the first walk past the castle, where the CPU keeps writing those buffers as the area
+// streams in; with the snapshots off it was fine). Still being recorded: the old copy as it is, the CPU's changes
+// waiting for the next frame (as with a full ring below).
+static uint64_t rs_remake(RangeState *e, uint64_t h, uint64_t last, uint64_t f) {
+    if (e->cs_bound && (!e->copy || e->pristine) && last > vk_completed_seq()) {
+        if (last > renderer_issued_seq()) {
+            if (e->copy) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu remake waits a frame: its last bind's submission not queued yet (frame %llu)\n",
+                                       (unsigned long long)e->addr, (unsigned long long)e->size, (unsigned long long)f);
+                return e->copy;
+            }
+        }
+        else {
+            wait_why = e->copy ? "storage snapshot (remake)" : "storage snapshot (first copy)";
+            vk_wait_seq(last);
+        }
+    }
+    uint64_t c = rs_copy_make(e, h);
+    if (c) return c;
+    if (!e->copy) { e->place_frame = f; return e->addr; }
+    if (last > vk_completed_seq()) {
+        if (last > renderer_issued_seq()) return e->copy;
+        wait_why = "storage snapshot ring full";
+        vk_wait_seq(last);
+    }
+    uint64_t span = e->size * (e->pristine ? 2 : 1);
+    if (heap_noncoherent()) plat_cache_op(e->copy, span, true);  // (the GPU's writes, not stale CPU lines)
+    if (e->pristine && rs_merge_gpu(e, e->copy, e->pristine)) h = range_hash(e->addr, e->size);
+    memcpy((void *)(uintptr_t)e->copy, (const void *)(uintptr_t)e->addr, e->size);
+    if (e->pristine) memcpy((void *)(uintptr_t)e->pristine, (const void *)(uintptr_t)e->addr, e->size);
+    heap_clean(e->copy, span);
+    e->hash = h, e->gen = snap_gen;
+    static int logged;
+    if (logged++ < 20) LOG("[snap] %llx+%llu remade in its old copy: the ring is full (frame %llu)\n", (unsigned long long)e->addr,
+                           (unsigned long long)e->size, (unsigned long long)f);
+    return e->copy;
+}
+// The table-full victim: the entry bound longest ago, never one bound this frame - but a copied range (RS_COPY) only
+// when every other entry was bound in the last 600 frames. Its "copied for good" is learned: made again, it starts in
+// place, and its CPU rewrites race the dispatches reading it until the watch copies it again. Over a long play the
+// table fills with per-object ranges of objects long gone (23000 ranges in 70 minutes), and the castle's 128 KB grass
+// buffers were evicted and learned again every few minutes - the grass flickered more the longer the play went on,
+// until a restart (#152, #195's log on an RTX 4060).
+static int rs_victim(uint64_t f) {
+    int k = -1, c = -1;
+    for (int i = 0; i < nrs; i++) {
+        if (rs_tab[i].frame >= f) continue;
+        if (k < 0 || rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (rs_tab[i].mode != RS_COPY && (c < 0 || rs_tab[i].frame < rs_tab[c].frame)) c = i;
+    }
+    return c >= 0 && f - rs_tab[c].frame > 600 ? c : k;
+}
 static void rs_release_unused(uint64_t f) {  // (every 600 frames) copies of entries unbound for 10 s go back to the ring
     static uint64_t last;
     if (f - last < 600) return;
     last = f;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].copy && f - rs_tab[i].frame > 600) rs_tab[i].copy = rs_tab[i].pristine = 0;
+    for (int i = 0; i < nrs; i++)
+        if (rs_tab[i].copy && f - rs_tab[i].frame > 600 && rs_write_back(&rs_tab[i], false, "released (unused)", f))
+            rs_tab[i].copy = rs_tab[i].pristine = 0;
 }
 // Write watch (compute-only ranges; renderer.m cf98fff / c3580a8). The CPU's rewrite of a range can't be seen in its
 // bytes (the light lists are rewritten with the same bytes while the view stands still, and the race is the GPU reading
@@ -3593,8 +3791,56 @@ static int watch_check(RangeState *e) {
 }
 
 // The address a binder of [addr, addr+size) uses: the original or its copy (cs_slot: bound by a compute dispatch)
+// (another game) Storage a storing shader is bound to - every slot of a dispatch or draw stage whose program stores -
+// is the GPU's: it and every range overlapping it are read in place, never copied, as renderer.m reads EoW's (g_gw).
+// A copy held the GPU's writes apart from the original, and the CPU's writes and the GPU's met only at a remake or a
+// write-back, by comparing values: around Hyrule Castle the grass and tree buffers, which the game and the GPU both
+// write, lost one side's changes - trees and grass popping in and out, cut grass flashing back, trees on the water
+// after a long play, flicker within two minutes when the GPU's words went back every frame (#152, test builds 1-9 on
+// a GTX 960 and an RTX 4060). With the snapshots off (LARECOMP_OVERLAP_SNAP=0) it was fine, and the Metal renderer
+// never copies these. Most recently noted first: a range noted again moves to the front, so those noted every frame
+// stay. At least 0x480 bytes, as renderer.m's g_gw_min (EoW's cascade dispatches store up to 0x478 past slots bound
+// with 60-128). A copy the range already has gives the GPU's bytes back first (rs_write_back). LARECOMP_VK_GW_IN_PLACE=0:
+// copied as any other range.
+#define VGW_N 256
+static struct { uint64_t addr, size; } vgw[VGW_N];
+static bool vgw_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_GW_IN_PLACE"); on = game_other() && (!e || atoi(e) != 0); }
+    return on;
+}
+static void vgw_note(uint64_t addr, uint64_t size) {
+    if (size < 0x480) size = 0x480;
+    int i = 0;
+    for (; i < nvgw; i++) if (vgw[i].addr == addr && vgw[i].size == size) break;
+    if (i == nvgw) {
+        if (nvgw < VGW_N) nvgw++;
+        else { static int n; if (n++ < 20) LOG("[snap] GPU-written table full: %llx+%llu dropped\n", (unsigned long long)vgw[VGW_N - 1].addr, (unsigned long long)vgw[VGW_N - 1].size); }
+        i = nvgw - 1;
+    }
+    memmove(&vgw[1], &vgw[0], sizeof vgw[0] * (size_t)i);
+    vgw[0].addr = addr, vgw[0].size = size;
+}
+static bool vgw_hit(uint64_t addr, uint64_t size) {
+    for (int i = 0; i < nvgw; i++) if (addr < vgw[i].addr + vgw[i].size && vgw[i].addr < addr + size) return true;
+    return false;
+}
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f);
 static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (!snap_on() || !addr || !size || addr < HEAP_BASE || addr - HEAP_BASE + size > snap_base) return addr;
+    if (vgw_on() && vgw_hit(addr, size)) {
+        int k = rs_find(addr, size);
+        if (k >= 0 && rs_tab[k].copy) {  // (copied before its writer was seen: the GPU's bytes back, then in place)
+            extern uint64_t renderer_exec_frame(void);
+            uint64_t f = renderer_exec_frame();
+            if (rs_tab[k].frame == f) return rs_tab[k].copy;  // (this frame's binders took the copy: in place from the next)
+            if (!rs_write_back(&rs_tab[k], true, "GPU-written: in place", f)) return rs_tab[k].copy;
+            rs_tab[k].copy = rs_tab[k].pristine = 0;
+            rs_tab[k].mode = RS_PLACE;
+            rs_log(&rs_tab[k], "GPU-written: in place", cs_slot, f);
+        }
+        return addr;
+    }
     if (size > SNAP_HALF / 2) {  // (the tile lists grow with the render resolution: ~1.2 MB at 7680x4320; a half holds two of these)
         static int logged;
         if (logged++ < 4) LOG("[vk] storage range %llx+%llu too large for a snapshot: read in place\n", (unsigned long long)addr, (unsigned long long)size);
@@ -3627,20 +3873,33 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         stat_snap_copies++;
         return at;
     }
-    RangeState *e = NULL;
-    for (int i = 0; i < nrs; i++) if (rs_tab[i].addr == addr && rs_tab[i].size == size) { e = &rs_tab[i]; break; }
+    int ei = rs_find(addr, size);
+    RangeState *e = ei < 0 ? NULL : &rs_tab[ei];
     uint64_t c;
     if (!e) {
         int k = nrs;
-        if (nrs == 512) {  // table full: the entry bound longest ago makes room (never the whole table at once)
-            k = 0;
-            for (int i = 1; i < nrs; i++) if (rs_tab[i].frame < rs_tab[k].frame) k = i;
+        if (nrs == RS_MAX) {  // table full: the entry bound longest ago makes room (never the whole table at once)
+            // Never one bound this frame: its binders so far took its copy or the original, and the range made again
+            // later in the frame gave the rest another one - a draw reading a copy taken before the frame's dispatch
+            // wrote the original (#152: more than 512 ranges in one frame on entering the castle grounds). Then the
+            // range goes in place this once, unrecorded, like every other binder of it this frame. The victim's GPU
+            // bytes go back into its original first (rs_write_back).
+            k = rs_victim(f);
+            if (k < 0 || !rs_write_back(&rs_tab[k], true, "evicted", f)) {
+                static int logged;
+                if (logged++ < 20) LOG("[snap] %llx+%llu in place this once: the table is full (%s) (%s bind, frame %llu)\n", (unsigned long long)addr,
+                                       (unsigned long long)size, k < 0 ? "every range bound this frame" : "the oldest's copy still being recorded",
+                                       cs_slot ? "compute" : "draw", (unsigned long long)f);
+                return addr;
+            }
             rs_log(&rs_tab[k], "evicted (table full, bound longest ago)", cs_slot, f);
+            rs_idx_del(k);
         } else nrs++;
         e = &rs_tab[k];
         memset(e, 0, sizeof *e);
         rs_store_frame[e - rs_tab] = 0;
-        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f;
+        e->addr = addr, e->size = size, e->mode = RS_PROBE, e->level = rs_level_gen, e->frame = f, e->seq = vk_pending_seq();
+        rs_idx_add(k);
         e->cs_bound = cs_slot;
         if (cs_slot) e->wclass = wclass_bit(snap_slot_class);
         if (!cs_slot) e->mode = RS_COPY, e->draw_bound = true;  // a draw's storage read: copied for good (see above)
@@ -3655,25 +3914,33 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         c = rs_copy_make(e, range_hash(addr, size));
         if (!c) {  // (no copy possible now: the entry is dropped - not probed yet - and the range is created again next time)
             rs_log(e, "no copy now (the ring's other half is still in flight): in place this once", cs_slot, f);
-            if (k != --nrs) { rs_tab[k] = rs_tab[nrs]; rs_store_frame[k] = rs_store_frame[nrs]; }  // (an evicted slot: the last entry moves in)
+            rs_idx_del(k);
+            if (k != --nrs) { rs_tab[k] = rs_tab[nrs]; rs_store_frame[k] = rs_store_frame[nrs]; rs_idx_moved(nrs, k); }  // (an evicted slot: the last entry moves in)
             return addr;
         }
         rs_log(e, cs_slot ? "new: probe" : "new: copy (a draw's storage read)", cs_slot, f);
         return c;
     }
     if (cs_slot) e->cs_bound = true; else e->draw_bound = true;
+    uint64_t last = e->seq;
+    e->seq = vk_pending_seq();
     if (e->frame == f) {  // (bound again this frame)
         if (cs_slot) e->wclass |= wclass_bit(snap_slot_class);
+        if (e->place_frame == f) return addr;  // (no room for a copy this frame: every binder in place, rs_remake)
         if (e->mode == RS_PLACE && cs_slot) return addr;
-        if (!cs_slot && e->mode != RS_COPY) {  // (a draw's storage read of a range probed / settled in place this frame: copied for good)
+        // A draw's storage read of a range bound in place this frame: copied for good from the next frame. A copy now
+        // would be the original's bytes before this frame's dispatches wrote it, and the draw would read those (#152:
+        // the castle's grass buffers, written by a dispatch and drawn from in their first frame). A probe's copy is
+        // the frame's storage already.
+        if (!cs_slot && e->mode == RS_PLACE) {
             e->mode = RS_COPY;
-            rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
-            c = rs_copy_make(e, range_hash(addr, size));
-            return c ? c : addr;
+            e->place_frame = f;
+            rs_log(e, "-> copy from the next frame (a draw's storage read)", cs_slot, f);
+            return addr;
         }
+        if (!cs_slot && e->mode != RS_COPY) e->mode = RS_COPY, rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
         if (e->copy) return e->copy;
-        c = rs_copy_make(e, e->hash);
-        return c ? c : addr;
+        return rs_remake(e, e->hash, last, f);
     }
     // probe again on a new level or after 10 s unused - only the hash fallback's in-place ranges: a copied range stays
     // copied (a draw's storage read, a CPU store seen), a watched one just gets its pages armed again
@@ -3690,8 +3957,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (!cs_slot && e->mode != RS_COPY) {  // a draw reads it as storage: copied for good (see above)
         e->mode = RS_COPY;
         rs_log(e, "-> copy (a draw's storage read)", cs_slot, f);
-        c = rs_copy_make(e, range_hash(addr, size));
-        return c ? c : addr;
+        return rs_remake(e, range_hash(addr, size), last, f);
     }
     if (e->mode == RS_PLACE && e->cs_bound && watch_on()) {  // (tracked: the OS's dirty bits decide, no hash)
         uint32_t since = e->wgen;
@@ -3721,16 +3987,14 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
                      e->wclass & 1 ? "a program stores into it" : e->wclass == 2 ? "an input" : "use not known yet");
             rs_log(e, why, cs_slot, f);
         }
-        c = rs_copy_make(e, range_hash(addr, size));
-        return c ? c : addr;
+        return rs_remake(e, range_hash(addr, size), last, f);
     }
     if (e->mode == RS_PLACE && !again && e->cs_bound) return addr;
     uint64_t h = range_hash(addr, size);
     if (again && !e->draw_bound) {  // (a draw-read range stays a copy across levels)
         e->mode = RS_PROBE;
         rs_log(e, "probe again (level / unused)", cs_slot, f);
-        c = rs_copy_make(e, h);
-        return c ? c : addr;
+        return rs_remake(e, h, last, f);
     }
     switch (e->mode) {
     case RS_PLACE:  // (never a compute slot's: a change can only be the CPU's)
@@ -3747,8 +4011,7 @@ static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
         if (h == e->hash && e->copy) return e->copy;  // unchanged: the copy (maybe GPU-written: its state) is current
         break;
     }
-    c = rs_copy_make(e, h);
-    return c ? c : addr;
+    return rs_remake(e, h, last, f);
 }
 
 // (debug) LARECOMP_LOG_BINDS=1: guest memory the GPU reads in place, per frame (bytes bound; distinct ranges once),
@@ -3804,7 +4067,7 @@ static void bind_note(int kind, uint64_t addr, uint64_t size) {
 // bound slot): the stage's effective storage table, with the copies' addresses where a range is snapshotted. Every
 // reader of the table in the draw / dispatch (drv_dedupe, cbuf_info, gmem_direct_pick, gmem_chunk_bind, gfast_prepare,
 // vc_mark_sbufs) takes sbufs(stage); st.sbuf itself keeps the game's bindings (rehashed next frame).
-static void snap_apply(int stage, uint32_t read_mask) {
+static void snap_apply(int stage, uint32_t read_mask, bool stores) {
     bool on = snap_on();
     // Frame interpolation (renderer.m): a replay's draw binds the table the frame's same draw had (its copies, made when
     // it ran) and never touches the snapshot table - run there, it released copies and remade them from live memory
@@ -3825,6 +4088,8 @@ static void snap_apply(int stage, uint32_t read_mask) {
     }
     sb_eff_on = true;
     memcpy(sb_eff[stage], st.sbuf[stage], sizeof sb_eff[stage]);
+    if (stores && vgw_on())  // (every bound slot: a store's address may be any of them - see vgw)
+        for (int i = 0; i < 16; i++) if (st.sbuf[stage][i].addr) vgw_note(st.sbuf[stage][i].addr, st.sbuf[stage][i].size);
     for (int i = 0; i < 16; i++) {
         Range *r = &sb_eff[stage][i];
         if (!r->addr || !((read_mask >> i) & 1)) continue;
@@ -6828,7 +7093,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     gwp_wait(5, cp->si);  // (before anything of this dispatch is recorded: the wait submits)
     st_cs_stores = cp->si->uses_gmem_store;
-    snap_apply(5, 0xFFFF);  // (overlap) every bound slot: the probe / copy decision per range, before gfast and the sets read the table
+    snap_apply(5, 0xFFFF, st_cs_stores);  // (overlap) every bound slot: the probe / copy decision per range, before gfast and the sets read the table
     vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
@@ -7403,8 +7668,8 @@ static void draw_(CmdRec *r, bool indexed) {
                            (kmask & 32) && kt ? (uint64_t)kt->format << 32 | (st.rt.ncolor ? 0 : 1u << 31) | (kt->height ? kt->width * 16 / kt->height : 0) : 0};
         interp_draw(hmix(key, ids, sizeof ids), st.rt.ncolor == 0);
     }
-    snap_apply(0, pr->vi->ssbo_read);  // (overlap) the storage slots the shaders read: a copy where the CPU rewrites the range
-    snap_apply(1, pr->fi->ssbo_read);
+    snap_apply(0, pr->vi->ssbo_read, pr->vi->uses_gmem_store);  // (overlap) the storage slots the shaders read: a copy where the CPU rewrites the range
+    snap_apply(1, pr->fi->ssbo_read, pr->fi->uses_gmem_store);
     {   // fragment-shader hash: interior backdrop detection (widescreen), skip lists, item twinkle (renderer.m)
         static uint64_t last_fs, last_hash;
         uint64_t fs = st.program->stages[1].code_addr;

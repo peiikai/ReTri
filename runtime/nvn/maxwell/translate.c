@@ -27,7 +27,7 @@ uint32_t maxwell_gmem_chunk_shift;  // 0: one buffer for the whole heap (GLSL; s
 bool maxwell_gmem_lazy;
 bool maxwell_gmem_fs_miss;
 bool maxwell_glsl_stack_vars = true;
-bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno)
+bool maxwell_glsl_structured;  // static stacks + structured control flow by default (exec.c: Mali, Adreno, NVIDIA, Intel)
 bool maxwell_glsl_bra_if;  // predicated forward skips as an `if` by default (exec.c: NVIDIA)
 bool maxwell_glsl_fast_minmax;  // the GPU's min / max / clamp for fmin / fmax / saturate (exec.c: Android)
 bool maxwell_glsl_image_stores;  // compute SUST.B as storage image stores (exec.c: shaderStorageImageWriteWithoutFormat)
@@ -3621,24 +3621,35 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     c->lmem_words = c->glsl ? lmem_size((const uint64_t *)code, end, stage == STAGE_COMPUTE ? NULL : sph) : LMEM_WORDS;
     // collect branch targets (labels)
     uint8_t *label = calloc(end + 4, 1);
+    uint32_t *lrefs = calloc(end + 4, sizeof *lrefs);
     label[1] = 1;
+    lrefs[1] = 0x80000000u;
     bool any_branch = false;
     for (size_t i = 0; i < end; i++) {
         if (i % 4 == 0) continue;
         uint64_t w = ((const uint64_t *)code)[i];
         uint32_t pc = (uint32_t)(i * 8);
-        bool is_flow = (w & 0xfff0000000000020ull) == 0xe240000000000000ull ||
-                       (w & 0xfff0000000000020ull) == 0xe290000000000000ull ||
-                       (w & 0xfff0000000000020ull) == 0xe2a0000000000000ull ||
-                       (w & 0xfff0000000000020ull) == 0xe2b0000000000000ull;
-        if (is_flow) {
+        bool is_bra = (w & 0xfff0000000000020ull) == 0xe240000000000000ull;
+        bool is_stack_push = (w & 0xfff0000000000020ull) == 0xe290000000000000ull ||
+                             (w & 0xfff0000000000020ull) == 0xe2a0000000000000ull ||
+                             (w & 0xfff0000000000020ull) == 0xe2b0000000000000ull;
+        if (is_bra || is_stack_push) {
             int64_t t = norm_target((int64_t)pc + 8 + sbits(w, 20, 24));
-            if (t >= 0 && (size_t)(t / 8) < end) label[t / 8] = 1;
+            if (t >= 0 && (size_t)(t / 8) < end) {
+                label[t / 8] = 1;
+                if (is_stack_push) lrefs[t / 8] |= 0x80000000u;
+                else lrefs[t / 8]++;
+            }
             any_branch = true;
         }
         if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: its jump table's targets, else any instruction
             any_branch = true;
-            if (!brx_table_labels(c, code, i, end, blob, max_size, label)) memset(label, 1, end);
+            uint8_t *brx_mark = calloc(end + 4, 1);
+            if (!brx_table_labels(c, code, i, end, blob, max_size, brx_mark)) memset(brx_mark, 1, end);
+            for (size_t k = 0; k < end; k++) {
+                if (brx_mark[k]) { label[k] = 1; lrefs[k] |= 0x80000000u; }
+            }
+            free(brx_mark);
         }
         if ((w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w & 0xfff0000000000000ull) == 0xe340000000000000ull ||
             (w & 0xfff0000000000000ull) == 0xe350000000000000ull)
@@ -3679,8 +3690,41 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     c->branchy = any_branch;
     // A simple predicated forward skip stays in the instruction stream instead of sending divergent lanes back through
     // the pc dispatcher: NVIDIA's RTX 50 driver faults with an invalid instruction pointer on the latter (621.40, the
-    // Gerudo boss's spinning attack), and the if lets the lanes rejoin at the target. Other branches and MSL are as
-    // before. maxwell_glsl_bra_if: exec.c turns it on for NVIDIA; LARECOMP_VK_BRA_IF overrides.
+    // Gerudo boss's spinning attack), and the if lets the lanes rejoin at the target. Folded branches release their
+    // target's edge in lrefs so unused `case` labels are not emitted (otherwise switch fallthrough through dead cases
+    // expands SPIR-V and also faults on RTX 50 621.40/621.47). Other branches and MSL are as before.
+    uint8_t *fold = NULL;
+    if (!c->structured && maxwell_glsl_bra_if && c->glsl && any_branch) {
+        fold = calloc(end + 4, 1);
+        int pre_open = 0;
+        size_t pre_close = 0;
+        for (size_t i = 0; i < end; i++) {
+            if (i % 4 == 0) continue;
+            if (pre_open && i == pre_close) pre_open = 0;
+            uint32_t pc = (uint32_t)(i * 8);
+            uint64_t branch = ((const uint64_t *)code)[i];
+            if ((branch & 0xfff0000000000020ull) == 0xe240000000000000ull) {
+                int pr = (int)bits(branch, 16, 3);
+                bool prn = bits(branch, 19, 1);
+                int64_t target = norm_target((int64_t)pc + 8 + sbits(branch, 20, 24));
+                size_t at = target > 0 ? (size_t)(target / 8) : 0;
+                bool predicated = !(pr == PT && !prn), never = pr == PT && prn;
+                // (at % 4: a target on a control word would never reach the close below, which skips those slots)
+                if (predicated && !never && target > (int64_t)pc + 8 && at < end && at % 4 != 0 && label[at] &&
+                    (!pre_open || at == pre_close)) {
+                    bool no_inner_label = true;
+                    for (size_t j = i + 1; j < at; j++)
+                        if (j % 4 != 0 && label[j]) { no_inner_label = false; break; }
+                    if (no_inner_label) {
+                        fold[i] = 1;
+                        if ((lrefs[at] & 0x7ffffffful) > 0) lrefs[at]--;
+                        pre_open++;
+                        pre_close = at;
+                    }
+                }
+            }
+        }
+    }
     int open_skips = 0;
     size_t skip_close_at = 0;
     for (size_t i = 0; i < end && !c->fail; i++) {
@@ -3711,29 +3755,19 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
             info->num_insts++;
             continue;
         }
-        if (any_branch && label[i]) sp(&c->body, "  case %uu:\n", pc);
+        if (any_branch && (fold ? lrefs[i] != 0 : label[i])) sp(&c->body, "  case %uu:\n", pc);
         if (annotate) sp(&c->body, "    // pc %x: %016llx\n", pc, (unsigned long long)((const uint64_t *)code)[i]);
         uint64_t branch = ((const uint64_t *)code)[i];
-        if (maxwell_glsl_bra_if && c->glsl && any_branch && (branch & 0xfff0000000000020ull) == 0xe240000000000000ull) {
+        if (fold && fold[i]) {
             int pr = (int)bits(branch, 16, 3);
             bool prn = bits(branch, 19, 1);
             int64_t target = norm_target((int64_t)pc + 8 + sbits(branch, 20, 24));
-            size_t at = target > 0 ? (size_t)(target / 8) : 0;
-            bool predicated = !(pr == PT && !prn), never = pr == PT && prn;
-            // (at % 4: a target on a control word would never reach the close below, which skips those slots)
-            if (predicated && !never && target > (int64_t)pc + 8 && at < end && at % 4 != 0 && label[at] &&
-                (!open_skips || at == skip_close_at)) {
-                bool no_inner_label = true;
-                for (size_t j = i + 1; j < at; j++)
-                    if (j % 4 != 0 && label[j]) { no_inner_label = false; break; }
-                if (no_inner_label) {
-                    sp(&c->body, "  if (%s) {\n", P(pr, !prn));
-                    open_skips++;
-                    skip_close_at = at;
-                    info->num_insts++;
-                    continue;
-                }
-            }
+            size_t at = (size_t)(target / 8);
+            sp(&c->body, "  if (%s) {\n", P(pr, !prn));
+            open_skips++;
+            skip_close_at = at;
+            info->num_insts++;
+            continue;
         }
         emit_insn(c, branch, pc);
         light_tiles_fix(c, (const uint64_t *)code, end, pc);
@@ -3746,6 +3780,8 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         }
         info->num_insts++;
     }
+    free(fold);
+    free(lrefs);
     free(label);
     if (plan) {  // the tree, the blocks' GLSL in it
         if (!c->fail) a_print(plan, plan->main->first, &c->body, 4);
