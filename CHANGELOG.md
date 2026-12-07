@@ -15,8 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   screen.
 - Windows and Linux: NVIDIA RTX 50 cards no longer crash (device lost) with some particle effects, such as
   lighting a fire in the northern Zora camp (#197).
-- Trees and grass no longer pop in and out around Hyrule Castle and in other busy places, and cut grass no longer
-  flashes back (#152, seen on a GTX 960). Game data that the graphics card writes could go back to an older copy.
+- Windows and Linux: trees and grass no longer pop in and out around Hyrule Castle and in other busy places, and
+  cut grass no longer flashes back (#152).
 
 ## [0.2.0] - 2026-12-01
 
