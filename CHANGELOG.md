@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   screen.
 - Windows and Linux: NVIDIA RTX 50 cards no longer crash (device lost) with some particle effects, such as
   lighting a fire in the northern Zora camp (#197).
+- Windows and Linux: Intel graphics run much faster (#210). The shader cache is rebuilt once on first start.
 
 ## [0.2.0] - 2026-12-01
 
