@@ -200,6 +200,7 @@ static void vk_wait_seq(uint64_t seq) { assert(seq <= issued); waited = seq; com
 static void gpu_idle(void) { completed = issued = pending; pending++; }  // (the frames before done on the GPU: a remake merges its old copy without a wait)
 static int pool_flags = 4;  // CPU_CACHED
 int nvn_pool_flags_at(uint64_t addr) { (void)addr; return pool_flags; }
+const char *game_other(void) { return "eow"; }  // (vgw: EoW's GPU-written ranges in place; empty unless noted)
 static uint64_t frame = 10;
 uint64_t renderer_exec_frame(void) { return frame; }
 static const char *level = "Field";
@@ -899,6 +900,37 @@ int main(int argc, char **argv) {
     rs_tab[li].frame = frame - 1;
     frame++, gpu_idle();
     assert(snap_storage(L2, 256, true) && rs_tab[ki].addr == L2);
+    // 8o. (EoW) a range a storing shader is bound to is read in place, and so is any range overlapping it: an existing
+    // copy gives the GPU's bytes back first, its binders this frame keep the copy (#152: the castle's grass and tree
+    // buffers, written by the game and the GPU; fine with the snapshots off, and as the Metal renderer reads them)
+    {
+        frame++, gpu_idle();
+        uint64_t RO = HEAP_BASE + (6ull << 20) + 65536 + 49152;
+        uint8_t *ro = heap_mem + (RO - HEAP_BASE);
+        memset(ro, 1, 2048);
+        assert(snap_storage(RO, 2048, true) != RO);   // (the probe)
+        frame++, gpu_idle();
+        ro[0] = 2;
+        uint64_t o1 = snap_storage(RO, 2048, true);   // (the CPU wrote it: a copy)
+        assert(o1 != RO);
+        ((uint8_t *)(uintptr_t)o1)[40] = 7;            // the GPU's write into the copy
+        vgw_note(RO + 1024, 64);                       // a storing dispatch bound inside it (noted as 0x480 bytes)
+        assert(snap_storage(RO, 2048, true) == o1);   // (bound this frame already: the copy, as the frame's other binders)
+        frame++, gpu_idle();
+        assert(snap_storage(RO, 2048, true) == RO);   // in place from the next frame
+        assert(ro[40] == 7 && ro[0] == 2);            // (the GPU's byte back in the original first)
+        int k = rs_find(RO, 2048);
+        assert(k >= 0 && !rs_tab[k].copy);
+        assert(snap_storage(RO + 1024 + 0x400, 512, false) == RO + 1024 + 0x400);  // a draw's read overlapping it: in place
+        assert(snap_storage(RO + 1024 + 0x480, 512, false) != RO + 1024 + 0x480);  // (past it: copied)
+        frame++, gpu_idle();
+        for (int i = 0; i < VGW_N + 1; i++) vgw_note(HEAP_BASE + (7ull << 20) + (uint64_t)i * 0x1000, 0x1000);
+        assert(nvgw == VGW_N && !vgw_hit(RO, 2048));  // (the oldest dropped from a full table)
+        vgw_note(RO, 2048);
+        vgw_note(HEAP_BASE + (8ull << 20), 0x1000);
+        assert(vgw[1].addr == RO && vgw_hit(RO, 2048));  // (noted again: to the front)
+        nvgw = 0;
+    }
     // 8m. the hash index finds every entry where it is, through evictions and dropped entries: a full table churned
     // by ranges at changing addresses (the per-object ranges at the castle, #152)
     {
@@ -927,7 +959,7 @@ int main(int argc, char **argv) {
     assert(!snap_on() && snap_state == -1);
     heap_size = 8ull << 20;
     assert(snap_on() && snap_base == (8ull << 20) && commits == 2 && nrs == 0);
-    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, the hash index through churn, heap growth, reboot");
+    puts("PASS: snapshots - probe / in place / copy, level and idle re-probes, exclusions, the two halves and their waits, per-frame pool reads without entries, GPU writes kept across a remake, eviction (never this frame's, the GPU's bytes written back first), the release not written back, a full ring (the old copy remade where it is, one storage per frame), a first copy after the dispatch's writes, a CPU reset of a GPU-changed byte, a remake after the GPU is done with the old copy, the merge by words, a full table keeping copied ranges, EoW's GPU-written ranges in place (a copy's GPU bytes back first, overlaps too, the most recent kept), the hash index through churn, heap growth, reboot");
 }
 '''
 # gmap_build: the fast-copy table and the store report's bit mapping. A store's report bit is the TABLE ENTRY it lands

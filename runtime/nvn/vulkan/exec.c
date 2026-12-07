@@ -3353,13 +3353,14 @@ static bool snap_on(void) {
     return snap_state;
 }
 static uint64_t snap_ring_end(void) { return snap_on() ? snap_base + SNAP_RING : 0; }  // (heap offset; 0: no ring)
+static int nvgw;  // (snap_storage's GPU-written ranges, vgw)
 static void snap_reset(void) {  // (vk_exec_reset: a reboot - the heap is set up again, its pages replaced)
     snap_state = -1;
     snap_base = snap_off = 0;
     snap_half = 0;
     snap_half_seq[0] = snap_half_seq[1] = 0;
     snap_gen++;
-    nrs = 0;
+    nrs = 0, nvgw = 0;
     memset(rs_idx, 0, sizeof rs_idx);
     sb_eff_on = false;
 }
@@ -3788,8 +3789,56 @@ static int watch_check(RangeState *e) {
 }
 
 // The address a binder of [addr, addr+size) uses: the original or its copy (cs_slot: bound by a compute dispatch)
+// (another game) Storage a storing shader is bound to - every slot of a dispatch or draw stage whose program stores -
+// is the GPU's: it and every range overlapping it are read in place, never copied, as renderer.m reads EoW's (g_gw).
+// A copy held the GPU's writes apart from the original, and the CPU's writes and the GPU's met only at a remake or a
+// write-back, by comparing values: around Hyrule Castle the grass and tree buffers, which the game and the GPU both
+// write, lost one side's changes - trees and grass popping in and out, cut grass flashing back, trees on the water
+// after a long play, flicker within two minutes when the GPU's words went back every frame (#152, test builds 1-9 on
+// a GTX 960 and an RTX 4060). With the snapshots off (LARECOMP_OVERLAP_SNAP=0) it was fine, and the Metal renderer
+// never copies these. Most recently noted first: a range noted again moves to the front, so those noted every frame
+// stay. At least 0x480 bytes, as renderer.m's g_gw_min (EoW's cascade dispatches store up to 0x478 past slots bound
+// with 60-128). A copy the range already has gives the GPU's bytes back first (rs_write_back). LARECOMP_VK_GW_IN_PLACE=0:
+// copied as any other range.
+#define VGW_N 256
+static struct { uint64_t addr, size; } vgw[VGW_N];
+static bool vgw_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_GW_IN_PLACE"); on = game_other() && (!e || atoi(e) != 0); }
+    return on;
+}
+static void vgw_note(uint64_t addr, uint64_t size) {
+    if (size < 0x480) size = 0x480;
+    int i = 0;
+    for (; i < nvgw; i++) if (vgw[i].addr == addr && vgw[i].size == size) break;
+    if (i == nvgw) {
+        if (nvgw < VGW_N) nvgw++;
+        else { static int n; if (n++ < 20) LOG("[snap] GPU-written table full: %llx+%llu dropped\n", (unsigned long long)vgw[VGW_N - 1].addr, (unsigned long long)vgw[VGW_N - 1].size); }
+        i = nvgw - 1;
+    }
+    memmove(&vgw[1], &vgw[0], sizeof vgw[0] * (size_t)i);
+    vgw[0].addr = addr, vgw[0].size = size;
+}
+static bool vgw_hit(uint64_t addr, uint64_t size) {
+    for (int i = 0; i < nvgw; i++) if (addr < vgw[i].addr + vgw[i].size && vgw[i].addr < addr + size) return true;
+    return false;
+}
+static bool rs_write_back(RangeState *e, bool wait, const char *why, uint64_t f);
 static uint64_t snap_storage(uint64_t addr, uint64_t size, bool cs_slot) {
     if (!snap_on() || !addr || !size || addr < HEAP_BASE || addr - HEAP_BASE + size > snap_base) return addr;
+    if (vgw_on() && vgw_hit(addr, size)) {
+        int k = rs_find(addr, size);
+        if (k >= 0 && rs_tab[k].copy) {  // (copied before its writer was seen: the GPU's bytes back, then in place)
+            extern uint64_t renderer_exec_frame(void);
+            uint64_t f = renderer_exec_frame();
+            if (rs_tab[k].frame == f) return rs_tab[k].copy;  // (this frame's binders took the copy: in place from the next)
+            if (!rs_write_back(&rs_tab[k], true, "GPU-written: in place", f)) return rs_tab[k].copy;
+            rs_tab[k].copy = rs_tab[k].pristine = 0;
+            rs_tab[k].mode = RS_PLACE;
+            rs_log(&rs_tab[k], "GPU-written: in place", cs_slot, f);
+        }
+        return addr;
+    }
     if (size > SNAP_HALF / 2) {  // (the tile lists grow with the render resolution: ~1.2 MB at 7680x4320; a half holds two of these)
         static int logged;
         if (logged++ < 4) LOG("[vk] storage range %llx+%llu too large for a snapshot: read in place\n", (unsigned long long)addr, (unsigned long long)size);
@@ -4016,7 +4065,7 @@ static void bind_note(int kind, uint64_t addr, uint64_t size) {
 // bound slot): the stage's effective storage table, with the copies' addresses where a range is snapshotted. Every
 // reader of the table in the draw / dispatch (drv_dedupe, cbuf_info, gmem_direct_pick, gmem_chunk_bind, gfast_prepare,
 // vc_mark_sbufs) takes sbufs(stage); st.sbuf itself keeps the game's bindings (rehashed next frame).
-static void snap_apply(int stage, uint32_t read_mask) {
+static void snap_apply(int stage, uint32_t read_mask, bool stores) {
     bool on = snap_on();
     // Frame interpolation (renderer.m): a replay's draw binds the table the frame's same draw had (its copies, made when
     // it ran) and never touches the snapshot table - run there, it released copies and remade them from live memory
@@ -4037,6 +4086,8 @@ static void snap_apply(int stage, uint32_t read_mask) {
     }
     sb_eff_on = true;
     memcpy(sb_eff[stage], st.sbuf[stage], sizeof sb_eff[stage]);
+    if (stores && vgw_on())  // (every bound slot: a store's address may be any of them - see vgw)
+        for (int i = 0; i < 16; i++) if (st.sbuf[stage][i].addr) vgw_note(st.sbuf[stage][i].addr, st.sbuf[stage][i].size);
     for (int i = 0; i < 16; i++) {
         Range *r = &sb_eff[stage][i];
         if (!r->addr || !((read_mask >> i) & 1)) continue;
@@ -7040,7 +7091,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     }
     gwp_wait(5, cp->si);  // (before anything of this dispatch is recorded: the wait submits)
     st_cs_stores = cp->si->uses_gmem_store;
-    snap_apply(5, 0xFFFF);  // (overlap) every bound slot: the probe / copy decision per range, before gfast and the sets read the table
+    snap_apply(5, 0xFFFF, st_cs_stores);  // (overlap) every bound slot: the probe / copy decision per range, before gfast and the sets read the table
     vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
@@ -7615,8 +7666,8 @@ static void draw_(CmdRec *r, bool indexed) {
                            (kmask & 32) && kt ? (uint64_t)kt->format << 32 | (st.rt.ncolor ? 0 : 1u << 31) | (kt->height ? kt->width * 16 / kt->height : 0) : 0};
         interp_draw(hmix(key, ids, sizeof ids), st.rt.ncolor == 0);
     }
-    snap_apply(0, pr->vi->ssbo_read);  // (overlap) the storage slots the shaders read: a copy where the CPU rewrites the range
-    snap_apply(1, pr->fi->ssbo_read);
+    snap_apply(0, pr->vi->ssbo_read, pr->vi->uses_gmem_store);  // (overlap) the storage slots the shaders read: a copy where the CPU rewrites the range
+    snap_apply(1, pr->fi->ssbo_read, pr->fi->uses_gmem_store);
     {   // fragment-shader hash: interior backdrop detection (widescreen), skip lists, item twinkle (renderer.m)
         static uint64_t last_fs, last_hash;
         uint64_t fs = st.program->stages[1].code_addr;
