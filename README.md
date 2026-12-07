@@ -165,6 +165,8 @@ GetMoreRam. More on the iOS app is there too.
   match your controller (Xbox, PlayStation or Nintendo).
 - Stereo or 5.1 surround sound.
 - Can be started from game launchers, with a profile for RecompLauncher (see [Launchers](#launchers)).
+- Discord Rich Presence: shows "Playing ReTri" on your Discord profile (Mac, Windows and Linux). On by default; turn it
+  off in Settings > Interface > Enable Discord Rich Presence. It only talks to the Discord app on your computer.
 
 ## Setup
 
@@ -316,6 +318,8 @@ Thanks also to everyone who reports issues and tests builds. Your logs and scree
 - [Monocypher](https://monocypher.org) by Loup Vaillant and contributors - checks the signature of updates on Windows and
   Linux (CC0, `third_party/monocypher/LICENCE.md`)
 - [Sparkle](https://sparkle-project.org) - the macOS app's updater (MIT, `Contents/Resources/Sparkle-LICENSE.txt` in the app)
+- [borealis](https://github.com/encounter/borealis) by Luke Street - its Discord IPC client, adapted for Discord Rich
+  Presence (MIT, `third_party/borealis/LICENSE`)
 - [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego
   Gutierrez - the anti-aliasing option (MIT, `third_party/smaa/LICENSE.txt`)
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) - the Windows and Linux upscaler
@@ -356,7 +360,7 @@ ReTri's own code (the recompiler tools, the runtime) is open source under the
 Vulkan Memory Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), the Baloo 2 and BIZ UDPGothic fonts (SIL OFL 1.1), the Hylia Serif font (free, not for profit), the DejaVu Sans font (Bitstream Vera / DejaVu license), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked dynamically, and statically in the iOS app), the
 Zig compiler (MIT; its LLVM / Clang / LLD: Apache 2.0 with LLVM exceptions; its C library headers keep their own
 licenses), the iOS kit's Mach-O linker (LLD as built by the Rust project: Apache 2.0 with LLVM exceptions), miniz
-(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), Sparkle (MIT: the macOS updater). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository
+(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), Sparkle (MIT: the macOS updater), borealis (MIT: the Discord IPC client). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository
 plus the versions in the table (the LGPL libraries can be relinked: `make deps-ios` builds them from source, `make ipa`
 the app), and the game code library it embeds is built from the player's own game files and never shared. The license covers ReTri's code only - it grants
 nothing for Nintendo's game, which you must supply yourself.

@@ -32,6 +32,7 @@
 #include "pad_nav.h"
 #include "plastic.h"
 #include "notice.h"
+#include "../discord.h"
 #include "ios_export_ui.h"
 #include "live_preview.h"
 #include "menu.h"
@@ -2671,6 +2672,8 @@ extern "C" int launcher_prepare_cli(const char *root, const char *src) {
 extern "C" void launcher_run(const char *root) {
     g_root = root;
     g_start_screen = 1;
+    discord_poke();  // (Discord Rich Presence: starts in the background, never waits)
+    discord_set_scene(DISCORD_START_SCREEN);
     menu_sfx_set_game_dir(root);
 #if LARECOMP_IOSEXPORT
     ios_export_wire();
