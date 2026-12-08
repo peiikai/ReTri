@@ -5469,6 +5469,8 @@ static void draw_one(CmdRec *r, bool indexed) {
                 }
             }
             for (int i = 0; i < nskip; i++) if (last_hash == skip[i]) { (stat_skipped++, skip_why(4072)); return; }
+            extern bool renderer_bloom_off(uint64_t fs_hash);  // (test: LARECOMP_NO_BLOOM, output_scale.c)
+            if (renderer_bloom_off(last_hash)) { stat_skipped++; return; }
             static uint64_t skip_at[16];  // LARECOMP_SKIP_FS=a1,a2,...: the same by the fragment shader's code address
             static int nat = -1;
             if (nat < 0) {
