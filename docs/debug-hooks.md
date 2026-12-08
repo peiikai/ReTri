@@ -246,7 +246,7 @@ All of these write to the log (`eowrecomp.log` in the data folder, or next to `e
 | `LARECOMP_DEBUG_FRAMES` | count | With `LARECOMP_DEBUG_FRAME` (Vulkan): dump that many frames in a row. |
 | `LARECOMP_LOG_FSHASH` | 1 | In the debug frame: log each fragment shader's hash (for `LARECOMP_SKIP_FSHASH`). |
 | `LARECOMP_SKIP_FSHASH` | `hash,hash,...` (hex) | Drop draws that use these fragment shaders, to find which draw makes what. |
-| `LARECOMP_NO_BLOOM` | 1 | Echoes of Wisdom: turn the bloom off (drops the draw that starts it). For comparing, issue #230. |
+| `LARECOMP_NO_BLOOM` | 1 | Echoes of Wisdom: bloom off whatever the Video tab says (drops the draw that starts it). |
 | `LARECOMP_DUMP_SHADERS` | 1 | Write each program's game shader code to `build/shaders/` (Metal). |
 | `LARECOMP_SAVE_MSL` | 1 | Write translated shaders to `build/msl/` (Metal) or `build/glsl/` (Vulkan), with the source pc as comments. |
 | `LARECOMP_HLE_SKIP` | text | Turn off the host replacement of game functions whose name contains this text. |

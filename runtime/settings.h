@@ -55,6 +55,7 @@ typedef struct {
     bool movie_audio;
     bool powerup_music;  // Guardian Acorn / Piece of Power music (hle/powerup_music.c)
     bool menu_sounds;    // ReTri's own menu sounds (runtime/menu_sfx.c)
+    bool bloom;          // Echoes of Wisdom's glow around bright lights (off: runtime/nvn/output_scale.c renderer_bloom_off)
     bool frame_interp;   // Frame Generation: extra images between the game's frames (runtime/nvn/interp.c)
     bool metal_hud;      // macOS: Apple's Metal Performance HUD over the game (runtime/nvn/metal.m metal_hud_apply)
     int show_fps;        // FPS_*: the frame rate counter's corner (FPS_OFF: none)

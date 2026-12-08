@@ -52,6 +52,7 @@ Settings g_settings = {
     .fullscreen = false,
     .volume = 1.0f,
     .reverb = true,
+    .bloom = true,
     .movie_audio = true,
     .powerup_music = true,
     .menu_sounds = true,
@@ -247,6 +248,7 @@ static bool settings_apply(const char *key, const char *val) {
             if (!strcmp(val, corners[i])) g_settings.fps_corner = i;
     }
     else if (!strcmp(key, "frame_interp")) g_settings.frame_interp = atoi(val) != 0;
+    else if (!strcmp(key, "bloom")) g_settings.bloom = atoi(val) != 0;
     else if (!strcmp(key, "metal_hud")) g_settings.metal_hud = atoi(val) != 0;
     else if (!strcmp(key, "resolution")) {  // (auto: never chosen, the GPU's default)
         int n = atoi(val);
@@ -576,6 +578,7 @@ static void write_settings(FILE *f) {
     fprintf(f, "notify_devices = %d\n", g_settings.notify_devices);
     fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "frame_interp = %d\n", g_settings.frame_interp);
+    fprintf(f, "bloom = %d\n", g_settings.bloom);
 #ifdef __APPLE__
     fprintf(f, "metal_hud = %d\n", g_settings.metal_hud);
 #endif

@@ -915,6 +915,7 @@ static void tab_display(void) {
                "The shadows that objects and characters cast. 2x to 4x draw them at that many times the Switch's "
                "resolution, so their edges are sharper. Higher uses more graphics memory. 0.5x is faster with blockier "
                "edges. Off removes them.");
+    if (!la) opt_toggle("Bloom", &g_settings.bloom, true, "The glow around bright lights and surfaces. Off removes it.");
 
     if (la) opt_section("Experimental");  // (user 2026-11-12)
     if (la) opt_toggle("Frame Generation", &g_settings.frame_interp, false,
