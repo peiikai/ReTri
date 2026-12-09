@@ -91,6 +91,11 @@ GEN_SRC  := $(strip $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/sdk/*.c))
 LASGEN_SRC := $(filter-out runtime/gen/cli.cpp,$(wildcard runtime/gen/*.cpp))
 LASGEN   := build/lasgen$(if $(filter windows,$(PLATFORM)),.exe)
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
+# The same objects, slowest to compile first (the generator's compile_order.txt): make -j starts them in this order,
+# so the few files that take minutes don't end the build alone. The library links GEN_OBJ, in its own order.
+GEN_FIRST := $(filter $(GEN_OBJ),$(patsubst %,$(B)/obj/%.o,$(shell cat $(GEN)/main/compile_order.txt \
+               $(GEN)/sdk/compile_order.txt 2>/dev/null | sort -s -k1,1nr | cut -d' ' -f2)))
+GEN_OBJ_BUILD := $(GEN_FIRST) $(filter-out $(GEN_FIRST),$(GEN_OBJ))
 RT_SRC   := $(wildcard runtime/*.c runtime/*.cpp) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c \
             $(LASGEN_SRC)
@@ -323,13 +328,13 @@ $(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MINIZ_OBJ)
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
 # (Windows: EoW's ~1430 objects go past the 32 KB command line - "Argument list too long" - so they go in a response
-# file. $(file) needs make 4; macOS's is 3.81, where the command line is long enough.)
-$(GAMELIB): $(GEN_OBJ) | $(EXE)
+# file. $(file) needs make 4; macOS's is 3.81, where the command line is long enough.) The link keeps GEN_OBJ's order.
+$(GAMELIB): $(GEN_OBJ_BUILD) | $(EXE)
 ifeq ($(PLATFORM),windows)
-	$(file >$@.rsp,$^)
+	$(file >$@.rsp,$(GEN_OBJ))
 	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp @$@.rsp
 else
-	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp $^
+	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp $(GEN_OBJ)
 endif
 	mv -f $@.tmp $@
 	echo $(GAMELIB_FULL_ID) > $@.id
@@ -370,7 +375,7 @@ gen: $(LASGEN)
 	$(LASGEN) sdk "$(EXTRACTED)/exefs/sdk" $(GEN_SDK_BASE) $(GEN)/sdk --hle runtime/hle/hle_symbols.txt $(GENSIMD) $(GENGAME)
 	$(LASGEN) main "$(EXTRACTED)/exefs/main" 0x7000000000 $(GEN)/main $(GENSIMD) $(GENGAME)
 
-gen-objs: $(GEN_OBJ)
+gen-objs: $(GEN_OBJ_BUILD)
 
 # Runtime objects only (no generated code, no link): quick compile check
 runtime-objs: $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ)
