@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Windows and Linux: on wide screens, the echo list's band no longer shows smeared copies of the scene at its ends
+  when you scroll through it (#230).
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed
