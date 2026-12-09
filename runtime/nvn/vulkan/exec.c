@@ -1556,6 +1556,24 @@ static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static float tex_sc[2][64][2];
 static float tex_fr[2][64][2];  // per bound texture slot: the part of the texture the contents occupy (Dynamic)
 static uint32_t tex_wh[2][64][2];
+// Screen captures of the boxed frame (capture_from_box, as renderer.m): the latest ones (and whole copies of them)
+#define NCAP 8
+static NvnTexture *g_cap[NCAP];
+static bool tex_cap[64];          // per fragment texture slot of the draw: a capture
+static NvnTexture *texinfo_tex;   // (texture_info: the texture it looked up, or NULL)
+static void capture_note(NvnTexture *t, bool on) {
+    int at = -1;
+    for (int i = 0; i < NCAP; i++) if (g_cap[i] == t) at = i;
+    if (at >= 0 && !on) g_cap[at] = NULL;
+    if (at >= 0 || !on) return;
+    for (int i = 0; i < NCAP; i++) if (!g_cap[i]) at = i;
+    if (at < 0) memmove(g_cap, g_cap + 1, sizeof g_cap[0] * (NCAP - 1)), at = NCAP - 1;
+    g_cap[at] = t;
+}
+static bool capture_of(NvnTexture *t) {
+    for (int i = 0; t && i < NCAP; i++) if (g_cap[i] == t) return true;
+    return false;
+}
 
 // ================================================================== render passes
 static VkFormat pass_color[8], pass_depth, pass_stencil;
@@ -6316,6 +6334,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     wh[0] = wh[1] = 0;
     fr[0] = fr[1] = 1;
     NvnTexEntry *ent = NULL;  // (shadow slots: what the view came from)
+    texinfo_tex = NULL;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = ent = &((NvnTexEntry *)st.tpool->entries)[tic];
         if (g_interp_log) e = ent = (NvnTexEntry *)interp_texentry(stage, i, e, sizeof *e);  // (frame interpolation: the frame's entry)
@@ -6341,6 +6360,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             renderer_texture_scale(e->tex, &sc[0], &sc[1]);
             renderer_texture_fraction(e->tex, &fr[0], &fr[1]);
             wh[0] = e->tex->width; wh[1] = e->tex->height;
+            texinfo_tex = e->tex;
             for (int k = 0; k < nfeedback; k++)
                 if (e->tex == feedback_tex[k] && (st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY)) {
                     view = feedback_view[k];
@@ -7965,6 +7985,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int i = 0; i < pr->fi->ntex && i < 64; i++) {
         float sc[2], fr[2]; uint32_t wh[2];
         texture_info(1, pr->fi, i, &fii[i], sc, wh, fr);
+        tex_cap[i] = capture_of(texinfo_tex);
         tex_sc[1][i][0] = sc[0]; tex_sc[1][i][1] = sc[1]; tex_wh[1][i][0] = wh[0]; tex_wh[1][i][1] = wh[1];
         tex_fr[1][i][0] = fr[0]; tex_fr[1][i][1] = fr[1];
     }
@@ -8023,11 +8044,13 @@ static void draw_(CmdRec *r, bool indexed) {
             // (the pause screen's backdrop first: the HUD's stretch stays on for the pause screen's first frames, while
             // the world still counts as on screen, and would keep the backdrop boxed until it went off)
             extern const void *pause_fill_ubo(const float *u, uint64_t size, float k, float ky);
-            hud_u = pause_fill_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
+            bool cap = false;  // (a pane showing a screen capture of the box stays in it: capture_from_box)
+            for (int i = 0; i < pr->fi->ntex && i < 64; i++) cap |= tex_cap[i];
+            if (!cap) hud_u = pause_fill_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
             extern const void *hud_corners_ubo(const float *u, uint64_t size, float k, float ky);
             if (!hud_u) hud_u = hud_corners_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
             extern const void *widescreen_spot_ubo(const float *u, uint64_t size, float k, float ky);  // (layouts at a spot on screen)
-            if (!hud_u) hud_u = widescreen_spot_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
+            if (!hud_u && !cap) hud_u = widescreen_spot_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
         }
     }
     Range hud_ubuf = st.ubuf[0][0];
@@ -8441,6 +8464,26 @@ static void depth_blit_via_color(VkCommandBuffer cb, TexBackend *s, TexBackend *
 
 static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy,
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh);
+// A layout pane's screen capture on a window that isn't 16:9 (EoW's echo list grabs rows 310-810 of its 1920x1080
+// frame into a 1920x500 texture and shows it as the band behind the echoes): the capture takes the centred 16:9 box's
+// part of the frame, where the band is drawn, as renderer.m's capture_from_box (the reasons are there). Without it the
+// band showed the window's whole width squeezed, the world beside it sliding past as a ghost at the band's ends when
+// the list scrolled (issue #230, 3840x1600 on an RTX 3080).
+static void capture_from_box(NvnTexture *s, NvnTexture *d, float ssx, float ssy, float dsx, float dsy, const int32_t *sr,
+                             int *sx0, int *sy0, int *sw, int *sh) {
+    if (!game_other() || fabsf(ssx - ssy) <= 0.01f * ssy || fabsf(dsx - dsy) > 0.01f * dsy || !renderer_texture_presented(s) ||
+        renderer_format_is_depth(s->format)) {
+        // (a capture copied whole into another texture stays one)
+        capture_note(d, capture_of(s) && s->width == d->width && s->height == d->height && !sr[0] && !sr[1]);
+        return;
+    }
+    float u = fminf(ssx, ssy);
+    float ox = s->width * (ssx - u) * 0.5f, oy = s->height * (ssy - u) * 0.5f;
+    *sx0 = (int)lroundf(ox + sr[0] * u), *sy0 = (int)lroundf(oy + sr[1] * u);
+    *sw = (int)lroundf((sr[3] ? sr[3] : (int32_t)s->width) * u), *sh = (int)lroundf((sr[4] ? sr[4] : (int32_t)s->height) * u);
+    capture_note(d, true);
+}
+
 static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
@@ -8485,6 +8528,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         if (!dr[4]) dh = dch - dy0;
         if (same_part && sx0 == 0 && sy0 == 0 && dx0 == 0 && dy0 == 0 && sw == scw && sh == sch && dw == dcw && dh == dch)
             sw = dw = slw, sh = dh = slh;  // (the same part of images of one size: the whole image, which may alias)
+        capture_from_box(st_, dt, ssx, ssy, dsx, dsy, sr, &sx0, &sy0, &sw, &sh);
         if (sx0 + sw > slw) sw = slw - sx0;
         if (sy0 + sh > slh) sh = slh - sy0;
         if (dx0 + dw > dlw) dw = dlw - dx0;
