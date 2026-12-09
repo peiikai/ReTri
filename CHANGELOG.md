@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Text with bytes that aren't valid UTF-8 (as some translation mods have) no longer stops the game. The bad bytes
   are skipped and logged as `[text] skipped a byte...`.
+- Windows: the shader cache is no longer lost when a virus scanner holds a cache file while it is saved.
 
 ## [0.2.1] - 2026-12-07
 
