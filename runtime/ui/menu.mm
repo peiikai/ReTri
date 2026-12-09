@@ -915,7 +915,13 @@ static void tab_display(void) {
                "The shadows that objects and characters cast. 2x to 4x draw them at that many times the Switch's "
                "resolution, so their edges are sharper. Higher uses more graphics memory. 0.5x is faster with blockier "
                "edges. Off removes them.");
-    if (!la) opt_toggle("Bloom", &g_settings.bloom, true, "The glow around bright lights and surfaces. Off removes it.");
+    if (!la) {  // (a live preview like the rows above: the bloom is easiest to judge on the game itself)
+        static const char *bloom[] = {LN("Off"), LN("On")};
+        int bi = g_settings.bloom ? 1 : 0;
+        preview_text(LN("Configure the glow around bright lights and surfaces."), NULL);
+        if (opt_preview("Bloom", &bi, bloom, 2, 1, "The glow around bright lights and surfaces. Off removes it."))
+            g_settings.bloom = bi != 0;
+    }
 
     if (la) opt_section("Experimental");  // (user 2026-11-12)
     if (la) opt_toggle("Frame Generation", &g_settings.frame_interp, false,
