@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the keys.
 - When the game image is upscaled to the window, the HUD, text and menus are drawn at the
   window's resolution, so they stay sharp.
+- Game code build: the slowest files compile first, so a first build takes about a quarter less time.
 
 ## [0.2.1] - 2026-12-07
 
