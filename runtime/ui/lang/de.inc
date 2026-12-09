@@ -760,7 +760,8 @@
 {"Done", "Fertig"},
 // runtime/ui/osk.mm
 {"Enter text", "Text eingeben"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  tippen      %s  löschen      %s  OK      (%d / %d)"},
+{"type", "tippen"},
+{"delete", "löschen"},
 {"Space", "Leerzeichen"},
 {"Delete", "Löschen"},
 // runtime/ui/plastic.mm

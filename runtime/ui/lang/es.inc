@@ -760,7 +760,8 @@
 {"Done", "Listo"},
 // runtime/ui/osk.mm
 {"Enter text", "Escribe un texto"},
-{"%s  type      %s  delete      %s  OK      (%d / %d)", "%s  escribir      %s  borrar      %s  aceptar      (%d / %d)"},
+{"type", "escribir"},
+{"delete", "borrar"},
 {"Space", "Espacio"},
 {"Delete", "Borrar"},
 // runtime/ui/plastic.mm
