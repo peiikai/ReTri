@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Discord Rich Presence on Mac, Windows and Linux: Discord shows "Playing ReTri" while the app is open. On by
   default; turn it off in Settings > Interface > Enable Discord Rich Presence.
 - Settings > Video > Bloom: Off removes the glow around bright lights and surfaces (#230). On by default.
+- Settings > Interface > Skip ReTri Menu: launching goes straight into the game, after the shader preparation.
+  The start screen still shows when it has something to set up or ask, and with Quit > Return to Launcher. Off
+  by default.
 
 ### Changed
 - After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").
