@@ -11,6 +11,7 @@
 #include "../hle.h"
 #include "../settings.h"
 #include "../ipc.h"
+#include "../platform.h"  // (plat_sleep_ns)
 
 // ------------------------------------------------------------------ audren: a CPU mixer modelled on
 // Ryujinx's AudioRenderer (VoiceState / DataSourceHelper / StateUpdater; MIT, Ryujinx Team and Contributors,
@@ -641,6 +642,21 @@ static void wav_header(FILE *f, uint32_t bytes, int ch) {
 
 static void renderer_open_stream(Renderer *r);
 
+// A wait while the SDL stream holds over its target (excess bytes, played at bytes_per_s). Windows: until the excess
+// should have played out, on the high-resolution timer (platform.h); a 1 ms poll there woke 1000 times a second,
+// where the old 15.6 ms timer tick had hidden it. Elsewhere the 1 ms poll as before.
+static void queue_wait(int excess, uint64_t bytes_per_s) {
+#ifdef _WIN32
+    if (plat_hires_waits() && bytes_per_s) {
+        uint64_t ns = (uint64_t)(excess > 0 ? excess : 1) * 1000000000ull / bytes_per_s;
+        plat_sleep_ns(ns < 500000 ? 500000 : ns > 20000000 ? 20000000 : ns);
+        return;
+    }
+#endif
+    (void)excess, (void)bytes_per_s;
+    plat_sleep_ns(1000000);
+}
+
 // Queued audio to keep ahead of the device, in bytes: >= 2 device periods. *period: one device period, in bytes.
 static int queue_target(Renderer *r, uint32_t N, int *period) {
     int fb = (int)(N * r->out_ch * sizeof(float)), target = 4 * fb;
@@ -685,13 +701,9 @@ static void *renderer_tick(void *arg) {
             uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
             int q = SDL_GetAudioStreamQueued(r->stream);
             if (!next || q < target - period) next = t;  // (behind: now)
-            else if (next > t) {
-                struct timespec ts = {0, (long)(next - t)};
-                nanosleep(&ts, NULL);
-            }
-            while (SDL_GetAudioStreamQueued(r->stream) >= target + period && !r->quit) {  // (ahead of the device's clock)
-                struct timespec ts = {0, 1000000};
-                nanosleep(&ts, NULL);
+            else if (next > t) plat_sleep_ns(next - t);
+            for (int q; (q = SDL_GetAudioStreamQueued(r->stream)) >= target + period && !r->quit;) {  // (ahead of the device's clock)
+                queue_wait(q - (target + period) + 1, (uint64_t)r->out_ch * sizeof(float) * r->sample_rate);
                 next = 0;
             }
             if (next) next += (uint64_t)N * 1000000000ull / r->sample_rate;
@@ -699,7 +711,7 @@ static void *renderer_tick(void *arg) {
             clock_gettime(CLOCK_MONOTONIC, &now);
             uint64_t t = now.tv_sec * 1000000000ull + now.tv_nsec;
             if (!next) next = t;
-            if (next > t) { struct timespec ts = {0, (long)(next - t)}; nanosleep(&ts, NULL); }
+            if (next > t) plat_sleep_ns(next - t);
             next += (uint64_t)N * 1000000000ull / r->sample_rate;
         }
         pthread_mutex_lock(&r->lock);
@@ -1227,16 +1239,14 @@ static void *audout_thread(void *arg) {
         uint64_t size = 0, tag = 0, data = 0;
         if (a->state == 0 && a->queued) { size = a->sizes[0]; tag = a->tags[0]; data = a->datas[0]; }
         pthread_mutex_unlock(&a->lock);
-        if (!size) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); continue; }
+        if (!size) { plat_sleep_ns(1000000); continue; }
         uint64_t frames = size / (2 * ch);
         if (a->stream) {
             apply_gain(a->stream);
             if (data) SDL_PutAudioStreamData(a->stream, (const void *)(uintptr_t)data, (int)size);
-            while (SDL_GetAudioStreamQueued(a->stream) > target && !a->quit) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
+            for (int q; (q = SDL_GetAudioStreamQueued(a->stream)) > target && !a->quit;) queue_wait(q - target, 2ull * ch * (a->rate ? a->rate : 48000));
         } else {
-            uint64_t ns = frames * 1000000000ull / (a->rate ? a->rate : 48000);
-            struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
-            nanosleep(&ts, NULL);
+            plat_sleep_ns(frames * 1000000000ull / (a->rate ? a->rate : 48000));
         }
         if (a->wav && data) { fwrite((const void *)(uintptr_t)data, 1, size, a->wav); a->wav_bytes += (uint32_t)size; }
         pthread_mutex_lock(&a->lock);
