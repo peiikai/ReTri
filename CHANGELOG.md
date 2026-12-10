@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows and Linux: on wide screens, the echo list's band no longer shows smeared copies of the scene at its ends
   when you scroll through it (#230).
 - Windows: the shader cache is no longer lost when a virus scanner holds a cache file while it is saved.
+- Windows and Linux: the shader build threads start only once. Two first builds at the same time could start a
+  second set.
 
 ## [0.2.1] - 2026-12-07
 
