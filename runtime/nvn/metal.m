@@ -1916,11 +1916,14 @@ static bool present_direct(NvnTexture *t, uint64_t frame) {
             uint64_t vs = from_vsync ? disp_vsync_ns(frame) : 0;
             if (vs) due = fmax((vs + 20000000ull) / 1e9, now);
             else due = fmin(fmax(due + 1.0 / 60.0, now), now + 1.0 / 60.0);
-            dl_s = due;
+            // (the vsync lock is told only deadlines that came from the vsync: one the call already passed is the call's
+            // time, set by nextDrawable waiting for the display, which the timer doesn't move. At 60 Hz every present
+            // came 55-90 ms after its vsync, and the lock fed those ran the timer 1% fast: 103 ms to the screen)
+            dl_s = vs && due * 1e9 <= vs + 20000000ull + 1000 ? due : 0;
             [cb presentDrawable:drawable atTime:due];
-        } else if (deadline) [cb presentDrawable:drawable atTime:(dl_s = CACurrentMediaTime() + 1.0 / 60.0)];
+        } else if (deadline) [cb presentDrawable:drawable atTime:CACurrentMediaTime() + 1.0 / 60.0];
         else [cb presentDrawable:drawable];
-        if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, dl_s > 0 ? (uint64_t)(dl_s * 1e9) : plat_now_ns());
+        if (!direct_repeat && !rq_present_is_repeat()) disp_present_call(frame, dl_s > 0 ? (uint64_t)(dl_s * 1e9) : 0);
         [cb commit];
         if (shot_tex) {
             [cb waitUntilCompleted];
