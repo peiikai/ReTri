@@ -1032,7 +1032,8 @@ static bool sync_shaders(void) {
 static pthread_mutex_t translate_lock = PTHREAD_MUTEX_INITIALIZER;  // (compute shaders translate on the game thread)
 static Job *tjobs_head, *tjobs_tail;
 static pthread_mutex_t tjobs_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t tjobs_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t tjobs_cond = PTHREAD_COND_INITIALIZER, tjobs_idle = PTHREAD_COND_INITIALIZER;
+static bool tjobs_running;  // (tjobs_lock) the translator is in a job
 static void *translator(void *a) {
     (void)a;
     plat_thread_default_core();
@@ -1042,11 +1043,29 @@ static void *translator(void *a) {
         Job *j = tjobs_head;
         tjobs_head = j->next;
         if (!tjobs_head) tjobs_tail = NULL;
+        tjobs_running = true;
         pthread_mutex_unlock(&tjobs_lock);
         j->fn(j->arg);
         free(j);
+        pthread_mutex_lock(&tjobs_lock);
+        tjobs_running = false;
+        pthread_cond_signal(&tjobs_idle);
+        pthread_mutex_unlock(&tjobs_lock);
     }
     return NULL;
+}
+// A reboot (vk_exec_reset; the render thread is drained, so nothing new comes): a job reads the game's shader code from
+// the guest heap, which is unmapped next. The queued ones are dropped (their programs are too), the running one finishes.
+static void translate_stop(void) {
+    pthread_mutex_lock(&tjobs_lock);
+    while (tjobs_head) {
+        Job *j = tjobs_head;
+        tjobs_head = j->next;
+        free(j);
+    }
+    tjobs_tail = NULL;
+    while (tjobs_running) pthread_cond_wait(&tjobs_idle, &tjobs_lock);
+    pthread_mutex_unlock(&tjobs_lock);
 }
 static bool sync_shaders(void);
 static void run_translate(void (*fn)(void *), void *arg) {
@@ -6296,6 +6315,7 @@ static int g_cs_n;  // (compute program table below)
 // address (the old Prog / Pipe objects are leaked, so pipeline keys holding their pointers can't collide), compute
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
+    translate_stop();
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);
     key_gen++;  // (the key memo: the tables' answers are gone)

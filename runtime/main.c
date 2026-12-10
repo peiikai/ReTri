@@ -186,6 +186,7 @@ static void teardown(void) {
     { extern void audio_stop_all(void); audio_stop_all(); }  // (before backend_reset unmaps a placed heap: audio.c)
 #endif
     backend_clear_window();
+    { extern void hud_eow_stop(void); hud_eow_stop(); }  // (before backend_reset unmaps a placed heap: hud_eow.c)
     backend_reset();
     const ResetFn *start = __start_resets, *stop = __stop_resets;
     __asm__("" : "+r"(start), "+r"(stop));  // separate objects: keep the compiler from reasoning about them
