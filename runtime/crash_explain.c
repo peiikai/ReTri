@@ -104,13 +104,6 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(head, sizeof head, "No font for the game's text");
         snprintf(what, sizeof what, "Import the Switch fonts in Settings (Game font), or reinstall ReTri - it "
                  "comes with a font of its own.");
-    } else if (rt_romfs_files >= want_files &&
-               (rt_romfs_missing > 0 ||
-                (game_romfs_bytes(game_version()) && rt_romfs_bytes != game_romfs_bytes(game_version())))) {
-        snprintf(head, sizeof head, "Your game files are damaged or changed");
-        snprintf(what, sizeof what, "Some of the game's files are missing, renamed or changed (the log names them), and "
-                 "the game stopped when it needed one of them. Copy your game files again, then set them up again on the start "
-                 "screen (System).");
     } else if (has("get_terminate") || has("uncaught C++ exception")) {  // (the game threw: recompiled code can't
                                                                          // unwind; runtime/hle/warp.c rt_cxa_throw)
         snprintf(head, sizeof head, "The game ran into an error it couldn't recover from");
@@ -147,6 +140,13 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(what, sizeof what, "ReTri needs a graphics driver with Vulkan 1.3: install the latest driver for "
                  "your GPU (NVIDIA, AMD or Intel). If it keeps happening, please report it with the log file below.");
 #endif
+    } else if (rt_romfs_files >= want_files &&
+               (rt_romfs_missing > 0 ||
+                (game_romfs_bytes(game_version()) && rt_romfs_bytes != game_romfs_bytes(game_version())))) {
+        snprintf(head, sizeof head, "Your game files are damaged or changed");
+        snprintf(what, sizeof what, "Some of the game's files are missing, renamed or changed, and the game may have "
+                 "stopped because of that. Copy your game files again, then set them up again on the start screen "
+                 "(System).");
     } else if (has("out of memory") || has("cannot allocate") || has("alloc failed")) {
         snprintf(head, sizeof head, "Out of memory");
         snprintf(what, sizeof what, "Close other programs and try again.");
