@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows and Linux: the shader build threads start only once. Two first builds at the same time could start a
   second set.
 - Linux: going back to the start screen while sound plays no longer risks a crash on AMD graphics.
-- Less stutter the first time some places and effects show: 119 more shader variants are prepared on the start
+- Less stutter the first time some places and effects show: 388 more shader variants are prepared on the start
   screen.
 
 ## [0.2.1] - 2026-12-07
