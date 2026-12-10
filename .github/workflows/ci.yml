@@ -329,13 +329,15 @@ jobs:
       # binutils for windres (the exe's icon), git for tools/test_translate.sh
       # MSYS2 on C: (NTFS). Some runners put D: on ReFS, where the hard-linked clang.exe sees itself as clang++.exe
       # and builds .c files as C++. C:\msys64 already exists on the image, hence its own folder.
+      # (curl: MSYS2's FFmpeg links libcurl-4.dll without depending on curl. It used to come with whisper.cpp; without it
+      # the exe can't start)
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           location: C:\ci-msys2
           update: true
           install: make git python curl tar xz unzip
-          pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
+          pacboy: clang:p lld:p binutils:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
             vulkan-memory-allocator:p
       - name: App builds
         run: make -j"$(nproc)" build/eowrecomp.exe
@@ -453,7 +455,7 @@ jobs:
           location: C:\ci-msys2
           update: true
           install: make git curl unzip
-          pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
+          pacboy: clang:p lld:p python:p sdl3:p ffmpeg:p curl:p vulkan-devel:p shaderc:p spirv-tools:p pkgconf:p
             vulkan-memory-allocator:p
       - name: App builds
         run: make -j"$(nproc)" build/eowrecomp.exe
