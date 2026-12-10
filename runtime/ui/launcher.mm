@@ -427,8 +427,8 @@ static std::string check_copied_files(const std::string &root) {
     if (g_romfs_count < 0) {
         want = want_files(root + "/exefs");
         g_romfs_bytes = 0;
-        const GameVersion *v = game_version_of(root.c_str());  // (another game: NULL, no file list or totals)
-        RomfsCheckWalk check = {game_romfs_check_begin(v), root.size() + strlen("/romfs/"), 0, root.c_str(), 0};
+        const GameVersion *v = game_version_of(root.c_str());  // (another game: NULL, no totals)
+        RomfsCheckWalk check = {game_romfs_check_begin(v ? v : other), root.size() + strlen("/romfs/"), 0, root.c_str(), 0};
         g_romfs_count = count_files(root + "/romfs", 0, &g_romfs_bytes, &check);
         int missing = game_romfs_check_end(check.check);
         g_romfs_missing = missing;

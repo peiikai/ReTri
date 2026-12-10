@@ -108,8 +108,8 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
                (rt_romfs_missing > 0 ||
                 (game_romfs_bytes(game_version()) && rt_romfs_bytes != game_romfs_bytes(game_version())))) {
         snprintf(head, sizeof head, "Your game files are damaged or changed");
-        snprintf(what, sizeof what, "All of the game's files are there, but some don't match the game, and the game "
-                 "stopped when it needed one of them. Copy your game files again, then set them up again on the start "
+        snprintf(what, sizeof what, "Some of the game's files are missing, renamed or changed (the log names them), and "
+                 "the game stopped when it needed one of them. Copy your game files again, then set them up again on the start "
                  "screen (System).");
     } else if (has("get_terminate") || has("uncaught C++ exception")) {  // (the game threw: recompiled code can't
                                                                          // unwind; runtime/hle/warp.c rt_cxa_throw)

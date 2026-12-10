@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows: the shader cache is no longer lost when a virus scanner holds a cache file while it is saved.
 - Windows and Linux: the shader build threads start only once. Two first builds at the same time could start a
   second set.
+- Game files with a misnamed, empty or changed file are noticed: the start screen and the crash message say so, and the
+  log names the files. The game used to crash at startup without a reason (#247).
+- A read error while ReTri copies the game files now stops the setup instead of leaving a cut-off file.
 - Less stutter the first time some places and effects show: 119 more shader variants are prepared on the start
   screen.
 

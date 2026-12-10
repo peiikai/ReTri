@@ -298,13 +298,15 @@ static bool copy_file(const char *src, const char *dst, uint64_t size, uint64_t 
         FILE *in = fopen(src, "rb"), *out = in ? romfs_create_new(dst) : NULL;
         bool ok = in && out;
         static uint8_t buf[1 << 20];
+        uint64_t copied = 0;
         while (ok) {
             size_t n = fread(buf, 1, sizeof buf, in);
             if (!n) break;
             if (fwrite(buf, 1, n, out) != n) ok = false;
-            *done += n;
+            *done += n, copied += n;
             if (progress) progress(*done, total);
         }
+        if (ok && copied != size) ok = false;  // (a read error ends the loop as the file's end does: a short copy)
         if (in) fclose(in);
         if (out && fclose(out) != 0) ok = false;
         return ok;

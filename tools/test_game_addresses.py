@@ -150,10 +150,10 @@ if (argc == 3 && !strcmp(argv[1], "select")) {  // select <game folder>
     return 0;
 }
 if ((argc == 3 || argc == 4) && !strcmp(argv[1], "romfs")) {
-    // romfs <build ID, "-": none> [game folder: copies of the game code at its romfs root are skipped], then
+    // romfs <build ID, an EoW exefs/main or "-": none> [game folder: copies of the game code at its romfs root are skipped], then
     // "<size> <path>" lines on stdin
     uint8_t id[20];
-    const GameVersion *v = hex(argv[2], id) ? game_version_by_build_id(id) : NULL;
+    const GameVersion *v = hex(argv[2], id) ? game_version_by_build_id(id) : game_other_of_main(argv[2]);
     GameRomfsCheck *c = game_romfs_check_begin(v);
     char line[1100], path[1024];
     unsigned long long size;
@@ -241,6 +241,12 @@ entries = re.findall(r'^\{0x([0-9a-f]{16})ull, ([123])\},$', (TABLE_DIR/'romfs_f
 hashes = [int(h, 16) for h, _ in entries]
 assert hashes == sorted(set(hashes)), 'romfs_files.h: not sorted, or a hash twice'
 assert sum(int(m) & 1 for _, m in entries) == sum(int(m) >> 1 for _, m in entries) == 3836, 'romfs_files.h: file count'
+entries = re.findall(r'^\{0x([0-9a-f]{16})ull, (\d+)\},$', (TABLE_DIR/'eow_romfs_files.h').read_text(), re.M)
+hashes = [int(h, 16) for h, _ in entries]
+assert hashes == sorted(set(hashes)), 'eow_romfs_files.h: not sorted, or a hash twice'
+EOW_FILES = {'1.0.0': 10963, '1.0.1': 10964, '1.0.2': 10964, '1.1.0': 10965}  # (as game_romfs_files)
+for i, (release, n) in enumerate(EOW_FILES.items()):
+    assert sum(int(m) >> i & 1 for _, m in entries) == n, f'eow_romfs_files.h: {release} file count'
 for rel, size in (('region_common/event/x.bfevfl', 2712), ('a', 0), ('b c/d.bin', 6232003695)):
     assert int(native('hash', rel, size)[0], 16) == romfs_files.entry_hash(rel, size), rel
 
@@ -261,6 +267,12 @@ made_up = [('region_common/made_up.bin', 12), ('Ä/ü.bin', 3)]
 assert romfs_check('-', made_up) == ([], 0)  # (no version: no check)
 for key, (label, bid) in VERSIONS.items():
     assert romfs_check(bid, made_up) == (['odd region_common/made_up.bin 12', 'odd Ä/ü.bin 3'], 3836), key
+# Echoes of Wisdom's builds each check their own release's files (#247: a misnamed file passed the count)
+eow_main = tmp/'eow_main'
+for release, bid in re.findall(r'^GA_GAME\(eow, \w+, "[^"]*", "([^"]*)", "(\w+)"', (TABLE_DIR/'games.h').read_text(), re.M):
+    eow_main.write_bytes(b'NSO0' + bytes(0x3c) + bytes.fromhex(bid) + bytes(0xac))
+    assert romfs_check(str(eow_main), made_up) == (['odd region_common/made_up.bin 12', 'odd Ä/ü.bin 3'],
+                                                   EOW_FILES[release]), release
 # the files that aren't the game's add no bytes (#553: a 6 GB extra file in romfs tripped "damaged or changed"); with no
 # version every file's are added
 total = []

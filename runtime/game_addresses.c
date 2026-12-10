@@ -242,20 +242,34 @@ const char *game_romfs_other_release(const GameVersion *v, const char *romfs_dir
     return r && mine && strcmp(r, mine) ? r : NULL;
 }
 
-static const struct { uint64_t hash; uint8_t versions; } romfs_files[] = {
+typedef struct { uint64_t hash; uint8_t versions; } RomfsEntry;
+static const RomfsEntry romfs_files[] = {
 #include "game_addresses/romfs_files.h"
 };
-enum { ROMFS_ENTRIES = sizeof romfs_files / sizeof *romfs_files };
+static const RomfsEntry eow_romfs_files[] = {
+#include "game_addresses/eow_romfs_files.h"
+};
 struct GameRomfsCheck {
-    uint8_t version;              // romfs_files' bit for the version
-    uint8_t seen[ROMFS_ENTRIES];  // (a file can be passed once: a folder has one file of a name)
+    const RomfsEntry *files;
+    size_t n;
+    uint8_t version;  // files' bit for the version
+    uint8_t seen[];   // n of them (a file can be passed once: a folder has one file of a name)
 };
 
 GameRomfsCheck *game_romfs_check_begin(const GameVersion *v) {
-    uint8_t bit = !v ? 0 : !strcmp(v->key, "v1_0_0") ? 1 : !strcmp(v->key, "v1_0_1") ? 2 : 0;
+    if (!v) return NULL;
+    // EoW's (issue #247: every file there by count, but one the game loads first wasn't there by its name)
+    static const char *const eow[] = {"1.0.0", "1.0.1", "1.0.2", "1.1.0"};  // (bits 0 to 3)
+    const char *r = game_other_release_of(v);
+    const RomfsEntry *files = r ? eow_romfs_files : romfs_files;
+    size_t n = r ? sizeof eow_romfs_files / sizeof *eow_romfs_files : sizeof romfs_files / sizeof *romfs_files;
+    uint8_t bit = 0;
+    for (int i = 0; r && i < 4; i++)
+        if (!strcmp(r, eow[i])) bit = (uint8_t)(1 << i);
+    if (!r) bit = !strcmp(v->key, "v1_0_0") ? 1 : !strcmp(v->key, "v1_0_1") ? 2 : 0;
     if (!bit) return NULL;
-    GameRomfsCheck *c = calloc(1, sizeof *c);
-    if (c) c->version = bit;
+    GameRomfsCheck *c = calloc(1, sizeof *c + n);
+    if (c) c->files = files, c->n = n, c->version = bit;
     return c;
 }
 
@@ -277,13 +291,13 @@ bool game_romfs_check_file(GameRomfsCheck *c, const char *rel, uint64_t size, ui
         return true;
     }
     uint64_t h = game_romfs_hash(rel, size);
-    size_t lo = 0, hi = ROMFS_ENTRIES;
+    size_t lo = 0, hi = c->n;
     while (lo < hi) {
         size_t mid = (lo + hi) / 2;
-        if (romfs_files[mid].hash < h) lo = mid + 1;
+        if (c->files[mid].hash < h) lo = mid + 1;
         else hi = mid;
     }
-    if (lo == ROMFS_ENTRIES || romfs_files[lo].hash != h || !(romfs_files[lo].versions & c->version)) return false;
+    if (lo == c->n || c->files[lo].hash != h || !(c->files[lo].versions & c->version)) return false;
     c->seen[lo] = 1;
     if (bytes) *bytes += size;
     return true;
@@ -292,7 +306,7 @@ bool game_romfs_check_file(GameRomfsCheck *c, const char *rel, uint64_t size, ui
 int game_romfs_check_end(GameRomfsCheck *c) {
     if (!c) return 0;
     int missing = 0;
-    for (size_t i = 0; i < ROMFS_ENTRIES; i++) missing += (romfs_files[i].versions & c->version) && !c->seen[i];
+    for (size_t i = 0; i < c->n; i++) missing += (c->files[i].versions & c->version) && !c->seen[i];
     free(c);
     return missing;
 }

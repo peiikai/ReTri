@@ -87,7 +87,7 @@ int game_romfs_files(const GameVersion *v);
 const char *game_romfs_release(const GameVersion *v, const char *romfs_dir);
 const char *game_romfs_other_release(const GameVersion *v, const char *romfs_dir);
 // File by file: some copies have files that no version has, or a damaged one, beside the game's (game_addresses/
-// romfs_files.h: hashes of the game's paths and sizes only). Begin with the copy's version (NULL: unknown version, the
+// eow_romfs_files.h: hashes of the game's paths and sizes only). Begin with the copy's version (NULL: unknown, the
 // check does nothing), pass every file found (path relative to romfs, '/' separators) and end it.
 typedef struct GameRomfsCheck GameRomfsCheck;
 GameRomfsCheck *game_romfs_check_begin(const GameVersion *v);
