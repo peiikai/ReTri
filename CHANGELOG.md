@@ -23,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   window's resolution, so they stay sharp.
 - Game code build: the slowest files compile first, so a first build takes about a quarter less time.
 
+### Fixed
+- Windows: short timed waits in the game and its sound end on time. They could run up to about 15 ms long.
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed
