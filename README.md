@@ -338,6 +338,9 @@ Thanks also to everyone who reports issues and tests builds. Your logs and scree
 - An MIT-licensed open-source project's audio renderer and shader instruction decoders (license and copyright notice:
   `third_party/ryujinx/LICENSE.txt`) - the audio renderer's reverb is a port of its reverb code and the mixer is
   modelled on its renderer; its instruction decoders were the bit-layout reference for parts of the shader translator
+- [Super Odyssey PC Recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp) (MIT,
+  `third_party/super-odyssey-pc-recomp/LICENSE`) - counting the images the display showed, dropped or held, and locking
+  the game's 60 Hz timer to the display
 - [XC2-Recomp-Contributions](https://github.com/circerio/XC2-Recomp-Contributions) by circerio (MIT) - the
   branch-phi test shader in the shader translator's control-flow test (`tools/test_translate_flow.c`)
 - **Dusklight** by the TwilitRealm team (https://github.com/TwilitRealm/dusklight) - design inspiration for the start
@@ -360,7 +363,7 @@ ReTri's own code (the recompiler tools, the runtime) is open source under the
 Vulkan Memory Allocator (MIT), SMAA (MIT), AMD FSR 1 (MIT), the Baloo 2 and BIZ UDPGothic fonts (SIL OFL 1.1), the Hylia Serif font (free, not for profit), the DejaVu Sans font (Bitstream Vera / DejaVu license), SDL 3 (zlib), FFmpeg (LGPL 2.1+, linked dynamically, and statically in the iOS app), the
 Zig compiler (MIT; its LLVM / Clang / LLD: Apache 2.0 with LLVM exceptions; its C library headers keep their own
 licenses), the iOS kit's Mach-O linker (LLD as built by the Rust project: Apache 2.0 with LLVM exceptions), miniz
-(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), Sparkle (MIT: the macOS updater), borealis (MIT: the Discord IPC client). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository
+(MIT: the iOS kit and the .ipa it makes), Monocypher (CC0: update signatures), Sparkle (MIT: the macOS updater), borealis (MIT: the Discord IPC client), Super Odyssey PC Recomp (MIT: display timing and the vsync lock). The iOS app links SDL 3 and FFmpeg (LGPL 2.1+) statically; the app's `LICENSES/` folder carries each one's licence text, its sources are this repository
 plus the versions in the table (the LGPL libraries can be relinked: `make deps-ios` builds them from source, `make ipa`
 the app), and the game code library it embeds is built from the player's own game files and never shared. The license covers ReTri's code only - it grants
 nothing for Nintendo's game, which you must supply yourself.

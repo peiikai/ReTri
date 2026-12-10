@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings > Video > Bloom: Off removes the glow around bright lights and surfaces (#230). On by default.
 
 ### Changed
+- Smoother 60 fps on 120 Hz Macs: the game's 60 Hz timer now locks to the display, so fewer frames stay on screen
+  for an extra refresh (about 100 in every 600 before, under 10 now).
 - After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").
   It replaces the popup on the first PLAY, and opening the menu hides it.
 - Start screen: the ReTri title is bigger, and shrinks to fit narrow windows.
