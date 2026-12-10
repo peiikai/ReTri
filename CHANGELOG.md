@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Game code build: the slowest files compile first, so a first build takes about a quarter less time.
 
 ### Fixed
+- Android: menus in Chinese, Japanese and Korean showed "?" instead of the characters (#246).
 - Windows: short timed waits in the game and its sound end on time. They could run up to about 15 ms long.
 
 ## [0.2.1] - 2026-12-07
