@@ -7,7 +7,6 @@
 #define LOG(...) test_log(__VA_ARGS__)
 static void test_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #include "../runtime/kernel.c"
-#include "../runtime/platform/windows_wait.h"  // (Windows: guest waits on an event and a high-resolution timer)
 #undef NDEBUG
 #include <assert.h>
 #include <stdarg.h>
@@ -47,7 +46,6 @@ void guest_call(Cpu *c, uint64_t addr) { abort(); }
 int ipc_handle_request(Cpu *c, uint32_t handle) { abort(); }
 uint32_t ipc_connect_named_port(const char *name) { abort(); }
 const char *hle_name_at(uint64_t pc) { (void)pc; return NULL; }
-void waitstats_late(int kind, uint64_t late_ns) { (void)kind, (void)late_ns; }
 
 uint64_t plat_now_ns(void) {
     struct timespec ts;
@@ -138,10 +136,6 @@ int main(void) {
     waiter.handle = 0x130;
     waiter.prio = 46;
     pthread_cond_init(&waiter.cond, NULL);
-#ifdef _WIN32
-    waiter.wake = plat_wake_new();  // (as thread_new: the event path)
-    assert(waiter.wake);
-#endif
     t_cur = &waiter;
     for (int i = 0; i < 40; i++) {
         mutex_word = waiter.handle;
