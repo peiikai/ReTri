@@ -89,6 +89,8 @@ val prepareReTri by tasks.registering {
         "BIZUDPGothic-OFL.txt" to "third_party/fonts/BIZUDPGothic/OFL.txt",
         "NotoSansTC-Regular.ttf" to "third_party/fonts/NotoSansTC/NotoSansTC-Regular.ttf",
         "NotoSansTC-OFL.txt" to "third_party/fonts/NotoSansTC/OFL.txt",
+        "NotoSansSC-Regular.ttf" to "third_party/fonts/NotoSansSC/NotoSansSC-Regular.ttf",
+        "NotoSansSC-OFL.txt" to "third_party/fonts/NotoSansSC/OFL.txt",
         "DejaVuSans.ttf" to "third_party/fonts/DejaVu/DejaVuSans.ttf",
         "DejaVuSans-Bold.ttf" to "third_party/fonts/DejaVu/DejaVuSans-Bold.ttf",
         "DejaVu-LICENSE.txt" to "third_party/fonts/DejaVu/LICENSE",
