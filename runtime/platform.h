@@ -22,7 +22,7 @@
 #define PLAT_TOUCH 1
 #endif
 // PLAT_TOUCH: a phone or tablet - a touch screen and no desktop around the window (runtime/ui/mobile/, the
-// on-screen controls, the menus as cards in the safe area, no Quit / Fullscreen). A phone port sets it to 1 and
+// on-screen controls, the menus as cards in the safe area, no Fullscreen). A phone port sets it to 1 and
 // implements the plat_touch_* functions below.
 #ifdef __ANDROID__
 #define PLAT_TOUCH 1

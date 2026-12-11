@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Android: menus in Chinese, Japanese and Korean showed "?" instead of the characters (#246).
+- Android: Quit in the menu now has a Quit button that closes the game. On iPhone and iPad, where apps don't close
+  themselves, the entry is gone (#259).
 
 ## [0.2.1] - 2026-12-07
 
