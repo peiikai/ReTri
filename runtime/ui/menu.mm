@@ -1194,6 +1194,9 @@ extern "C" bool crash_consent_popup(float s, ImFont *title) {
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::PopStyleVar();
     if (!open) return false;
+    // (the first setup's page behind takes the cursor for its first row a few frames after this opens)
+    bool refocus = !ImGui::IsWindowFocused();
+    if (refocus) ImGui::SetWindowFocus();
     ImGui::PushTextWrapPos(0);
     if (title) ImGui::PushFont(title);
     ImGui::TextColored(plastic_col(plastic_theme().title), "%s", L("Send crash reports?"));
@@ -1213,8 +1216,9 @@ extern "C" bool crash_consent_popup(float s, ImFont *title) {
     bool auto_press = test && ++frames == 20;
     if (ImGui::Button(L("Enable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "enable"))) pick = 1;
     ImGui::SameLine(0, gap);
-    ImGui::SetItemDefaultFocus();
     if (ImGui::Button(L("Disable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "disable"))) pick = 0;
+    ImGui::SetItemDefaultFocus();  // (a stray press never says yes)
+    if (refocus) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
     if (pick >= 0) {
         menu_sfx_play(MENU_SFX_DECIDE);
         crashreport_set(pick == 1);

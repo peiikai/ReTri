@@ -291,8 +291,9 @@ Release and nightly builds can send a report when the game crashes, but only if 
 first start, and you can change it any time in Settings > Interface > Crash reporting.
 
 A report holds your operating system version, CPU type, GPU and driver version, the stack trace, file paths (which
-may include your account name) and the game's log, `eowrecomp.log`, with your home folder written as `~`. Game files
-and saves are never sent. Reports go to the project's account on [Sentry](https://sentry.io). Builds you make
+may include your account name), the game's log, `eowrecomp.log`, with your home folder written as `~`, and a small part
+of the program's memory at the crash, which may hold bits of the game's or your save's data. Game and save files
+themselves are never sent. Reports go to the project's account on [Sentry](https://sentry.io). Builds you make
 yourself never send anything. macOS, Windows x64 and Linux x64 only.
 
 ### Resuming game-code builds
