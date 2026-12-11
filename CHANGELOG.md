@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-11
+
+### Fixed
+- Linux, Android, iPhone and iPad: the game's text in Simplified Chinese no longer shows boxes instead of many
+  characters (#259).
+- Text with bytes that aren't valid UTF-8 (as some translation mods have) no longer stops the game. The bad bytes
+  are skipped and logged as `[text] skipped a byte...`.
+- Linux: going back to the start screen while sound plays no longer risks a crash on AMD graphics.
+- Menus: tapping the pad's West button and then pressing a keyboard key no longer stops the game.
+- Windows and Linux: on wide screens, the echo list's band no longer shows smeared copies of the scene at its ends
+  when you scroll through it (#230).
+- Windows: the shader cache is no longer lost when a virus scanner holds a cache file while it is saved.
+- Windows and Linux: the shader build threads start only once. Two first builds at the same time could start a
+  second set.
+- Linux (AMD) and Android: going back to the start screen while shaders are being built, or while the HUD is being
+  moved to the screen's edges, no longer risks a crash.
+- Less stutter the first time some places and effects show: 425 more shader variants are prepared on the start
+  screen.
+- Windows: AMD cards no longer crash (device lost) after a warp, and the picture no longer turns dark (#200,
+  #149, #223).
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed
