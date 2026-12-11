@@ -133,6 +133,9 @@ static void page_open(int page);
 // Save Editor have their own for EoW: cheats.mm, save_editor.mm) and without Reset (only LA's reboot is known to work
 // - as Quit's Return to Launcher)
 static bool bar_shown(int e) {
+    // (iPhone / iPad: apps don't quit themselves, and another game has no Return to Launcher: its Quit question would
+    // only hold Cancel)
+    if (e == BAR_QUIT && PLAT_IOS && game_other()) return false;
     if (e == BAR_RANDO && !RANDO_ON) return false;  // (waiting for the EoW randomizer: runtime/rando.h)
     return !game_other() || e != BAR_RESET;  // (EoW's Cosmetics: its own rows, tab_cosmetics_other)
 }
@@ -1134,7 +1137,7 @@ static void ask_popup(float scale) {
             done = true;
             set_open(false);
         }
-#if !PLAT_TOUCH  // (phone apps don't quit themselves)
+#if !PLAT_IOS  // (iPhone / iPad apps don't quit themselves)
         ImGui::SameLine();
         if (ImGui::Button(L("Quit"), bs)) {
             LOG("[menu] quit: to the desktop\n");
