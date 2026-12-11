@@ -5505,7 +5505,15 @@ static void draw_one(CmdRec *r, bool indexed) {
                 }
             }
             for (int i = 0; i < nskip; i++) if (last_hash == skip[i]) { (stat_skipped++, skip_why(4072)); return; }
-            extern bool renderer_bloom_off(uint64_t fs_hash);  // (test: LARECOMP_NO_BLOOM, output_scale.c)
+            extern bool renderer_bloom_off(uint64_t fs_hash);  // (Video tab's Bloom, output_scale.c)
+            if (renderer_bloom_off(last_hash) && st.rt.ncolor && st.rt.color[0] && !renderer_texture_presented(st.rt.color[0])) {
+                // its target is cleared in the draw's place: the game never clears it, so the last glow stayed on screen
+                // (not a window image: the hash covers only the shader's first 0x200 bytes)
+                snap_reason = "clear-color"; snapshots_invalidate(st.rt.color[0]);
+                clear(0, 0, (const float[4]){0}, 0xF, false, 0, false, 0, 0);
+                stat_skipped++;
+                return;
+            }
             if (renderer_bloom_off(last_hash)) { stat_skipped++; return; }
             static uint64_t skip_at[16];  // LARECOMP_SKIP_FS=a1,a2,...: the same by the fragment shader's code address
             static int nat = -1;

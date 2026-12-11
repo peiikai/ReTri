@@ -1294,9 +1294,9 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
 }
 
 // Bloom (Video tab, issue #230: the castle hall's glow looked too strong to a player). EoW's bloom starts with one
-// draw of this fragment shader into the 1408x792 scene pass, before the blur chain (176x99 down to 44x24 and back);
-// without it the chain has nothing bright to spread and the glow is gone, the rest of the image unchanged (castle
-// hall, HyruleCastle_001, 2026-12-08). Dropping a later step of the chain instead blacked out the whole frame.
+// draw of this fragment shader into a quarter-size texture (352x198), before the blur chain (176x99 down to 44x24 and
+// back); without it the chain has nothing bright to spread and the glow is gone, the rest of the image unchanged
+// (castle hall, HyruleCastle_001, 2026-12-08). Dropping a later step of the chain instead blacked out the whole frame.
 // LARECOMP_NO_BLOOM=1 (test): off whatever the setting.
 #define EOW_BLOOM_SOURCE_FS 0x7fbac81b5066e77bull
 bool renderer_bloom_off(uint64_t fs_hash) {
