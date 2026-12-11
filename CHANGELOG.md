@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Linux, Android, iPhone and iPad: the game's text in Simplified Chinese no longer shows boxes instead of many
+  characters (#259).
 - Text with bytes that aren't valid UTF-8 (as some translation mods have) no longer stops the game. The bad bytes
   are skipped and logged as `[text] skipped a byte...`.
 - Linux: going back to the start screen while sound plays no longer risks a crash on AMD graphics.
