@@ -293,6 +293,8 @@ LDFLAGS  += -Wl,--pdb=$(B)/eowrecomp.pdb
 endif
 endif
 
+# (named: crash reports' rules above come before it)
+.DEFAULT_GOAL := all
 all: $(EXE) $(if $(GEN_SRC),$(GAMELIB))
 
 $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h runtime/simd.h runtime/simd_fp.h
@@ -556,7 +558,7 @@ tarball:
 smoketest:
 	tools/linux/smoketest.sh
 
-.PHONY: dmg all gen lasgen gen-objs runtime-objs deps deps-windows app dist appimage appimages tarball smoketest
+.PHONY: deps-sentry dmg all gen lasgen gen-objs runtime-objs deps deps-windows app dist appimage appimages tarball smoketest
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
