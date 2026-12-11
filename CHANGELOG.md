@@ -20,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   moved to the screen's edges, no longer risks a crash.
 - Less stutter the first time some places and effects show: 425 more shader variants are prepared on the start
   screen.
+- Windows: AMD cards no longer crash (device lost) after a warp, and the picture no longer turns dark (#200,
+  #149, #223).
 
 ## [0.2.1] - 2026-12-07
 
