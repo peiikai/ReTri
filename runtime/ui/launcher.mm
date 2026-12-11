@@ -33,6 +33,7 @@
 #include "plastic.h"
 #include "notice.h"
 #include "../discord.h"
+#include "../crashreport.h"
 #include "ios_export_ui.h"
 #include "live_preview.h"
 #include "menu.h"
@@ -1425,6 +1426,8 @@ static void update_dialog(float s) {
         if (++frames > 2) settings_save(), update_restart();
     }
 }
+
+extern "C" bool crash_consent_popup(float s, ImFont *title);  // menu.mm
 
 static bool aspect_prompt(float s) {
     bool done = false;
@@ -2925,11 +2928,13 @@ extern "C" void launcher_run(const char *root) {
         static bool skip_once;
         bool first = !skip_once;  // (later ones: Return to Launcher, the whole start screen)
         bool can = g_menu_skip_ok && first && g_settings.skip_menu && status.empty() && !g_busy && page == MAIN &&
-                   g_settings.aspect_asked && g_notice.empty() && !(g_onedrive > 0 && !g_settings.onedrive_kept);
+                   g_settings.aspect_asked && g_notice.empty() && !(g_onedrive > 0 && !g_settings.onedrive_kept) &&
+                   !crashreport_should_ask();
         skip_once = true;
         if (g_menu_skip_ok && g_settings.skip_menu && !can && first)
             fprintf(stderr, "[launcher] Skip ReTri Menu: the start screen this time (%s)\n",
-                    !status.empty() || g_busy ? "game files not ready" : !g_settings.aspect_asked ? "the aspect ratio question" : "a notice");
+                    !status.empty() || g_busy ? "game files not ready" : !g_settings.aspect_asked ? "the aspect ratio question"
+                    : crashreport_should_ask() ? "the crash reports question" : "a notice");
         g_prep_only = can;
         if (can) {
             fprintf(stderr, "[launcher] Skip ReTri Menu: preparing shaders, then the game\n");
@@ -3799,6 +3804,9 @@ extern "C" void launcher_run(const char *root) {
                 data_folder_popup(s);
                 notice_popup(s);
                 update_dialog(s);
+                // the one-time crash reports question (builds with them: runtime/crashreport.h), on whichever page
+                // comes first - before the game files setup too, so a crash there can be reported (user 2026-12-06)
+                if (!play) crash_consent_popup(s, g_font_menu);
                 plastic_widgets(false), menu_style_end();
             }
             ImGui::End();

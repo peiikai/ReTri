@@ -17,6 +17,8 @@
 extern "C" {
 #include "../settings.h"
 #include "../discord.h"
+#include "../crashreport.h"
+extern "C" const char *crash_report_text(void);  // menu.mm: what a report holds
 }
 
 // ---- shared pieces
@@ -369,18 +371,36 @@ void interface_draw(float scale) {
     opt_section("Interface");
     if (in_right) opt_mark_next();
     bool open = opt_link("Notifications", "Choose which notifications are shown.", on == nk ? L("All") : on ? L("Some") : L("None"));
+    // the right column holds the Notifications rows only while Notifications is the row chosen on the left (or the
+    // cursor is in them); another left row shows its description there instead (as LAS Recomp's Interface page)
+    static bool show_kinds = true;
+    if (open || in_right || opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = true;
     if (focus_right < 0) focus_right = 0, opt_focus_item();
     if (open && !(ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left))) focus_right = 1;
     // Skip ReTri Menu (from LAS, user 2026-12-10): the start screen skipped at launch, its shader step kept -
     // launcher.mm g_prep_only
     if (opt_toggle("Skip ReTri Menu", &g_settings.skip_menu, false, "Goes straight into the game when you launch ReTri."))
         settings_save();
+    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
 #if !defined(__ANDROID__) && !PLAT_IOS
     // Discord Rich Presence (runtime/discord.c; from LAS, user 2026-12-06): off clears it at once
     if (opt_toggle("Enable Discord Rich Presence", &g_settings.discord_presence, true,
                    "Shows on Discord that you're playing ReTri."))
         settings_save(), discord_poke();
+    if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
 #endif
+    if (crashreport_available()) {  // (builds with crash reports only: runtime/crashreport.h)
+        bool on = g_settings.crash_reports > 0;
+        if (opt_toggle("Crash reporting", &on, false, crash_report_text())) crashreport_set(on);
+        if (opt_item_nav_focused() || ImGui::IsItemHovered()) show_kinds = false;
+    }
+    if (!show_kinds && !in_right) {
+        opt_split();
+        opt_desc_text();
+        opt_split_end();
+        in_right = false;
+        return;
+    }
     opt_split();
     opt_section("Notifications");
     opt_list_begin();

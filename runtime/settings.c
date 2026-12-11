@@ -46,6 +46,7 @@ const char *touch_control_name(int i) {
 }
 
 Settings g_settings = {
+    .crash_reports = -1,
     .aspect = ASPECT_UNLOCKED,
     .hud_pos = PLAT_TOUCH ? HUD_EDGES : HUD_CENTERED,  // (phones and tablets: as before the setting, clear of the thumbs)
     .dyn_min = 540,
@@ -326,6 +327,7 @@ static bool settings_apply(const char *key, const char *val) {
     else if (!strcmp(key, "driver_note_seen")) g_settings.driver_note_seen = atoi(val) != 0;
     else if (!strcmp(key, "aspect_asked")) g_settings.aspect_asked = atoi(val) != 0;
     else if (!strcmp(key, "onedrive_kept")) g_settings.onedrive_kept = atoi(val) != 0;
+    else if (!strcmp(key, "crash_reports")) g_settings.crash_reports = atoi(val) > 0 ? 1 : atoi(val) == 0 ? 0 : -1;
     else if (!strcmp(key, "cheat_hearts")) g_settings.cheat_hearts = atoi(val) != 0;
     else if (!strcmp(key, "cheat_ammo")) g_settings.cheat_ammo = atoi(val) != 0;
     else if (!strcmp(key, "cheat_rupees")) g_settings.cheat_rupees = atoi(val) != 0;
@@ -631,6 +633,7 @@ static void write_settings(FILE *f) {
     fprintf(f, "aspect_asked = %d\n", g_settings.aspect_asked);
     fprintf(f, "driver_note_seen = %d\n", g_settings.driver_note_seen);
     fprintf(f, "onedrive_kept = %d\n", g_settings.onedrive_kept);
+    fprintf(f, "crash_reports = %d\n", g_settings.crash_reports);
     fprintf(f, "cheat_hearts = %d\ncheat_ammo = %d\ncheat_rupees = %d\n", g_settings.cheat_hearts, g_settings.cheat_ammo,
             g_settings.cheat_rupees);
     fprintf(f, "cheat_energy = %d\n", g_settings.cheat_energy);
