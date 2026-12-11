@@ -275,26 +275,31 @@ FontFile font_file(const char *path) {
     return files[path] = f;
 }
 
-// a script's font: the first file of these that exists (face: its index in a .ttc)
+// a script's font: the first file of these that exists (face: its index in a .ttc). Android (/system/fonts) has one
+// NotoSansCJK-Regular.ttc, faces in the same order as Linux's: JP 0, KR 1, SC 2, TC 3
 struct FontPick { const char *path; int face; };
 const FontPick k_cyrillic[] = {{"/System/Library/Fonts/Avenir Next.ttc", 2},  // (Demi Bold)
                                {"C:/Windows/Fonts/seguisb.ttf", 0}, {"C:/Windows/Fonts/segoeui.ttf", 0},
                                {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0},
                                {"/usr/share/fonts/TTF/DejaVuSans.ttf", 0},
-                               {"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", 0}, {"@DejaVuSans.ttf", 0}, {}};
+                               {"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", 0},
+                               {"/system/fonts/Roboto-Regular.ttf", 0}, {"@DejaVuSans.ttf", 0}, {}};
 const FontPick k_japanese[] = {{"/System/Library/Fonts/ヒラギノ丸ゴ ProN W4.ttc", 1},
                                {"C:/Windows/Fonts/YuGothM.ttc", 0}, {"C:/Windows/Fonts/meiryo.ttc", 0},
                                {"/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", 0},
                                {"/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc", 0},
                                {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0},
-                               {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0}, {"@BIZUDPGothic-Regular.ttf", 0}, {}};
+                               {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0},
+                               {"/system/fonts/NotoSansCJK-Regular.ttc", 0},
+                               {"@BIZUDPGothic-Regular.ttf", 0}, {}};
 const FontPick k_hans[] = {{"/System/Library/Fonts/Hiragino Sans GB.ttc", 0}, {"C:/Windows/Fonts/msyh.ttc", 0},
                            {"/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", 2},
                            {"/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc", 2},
                            {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2},
                            {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2},
                            {"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0},
-                           {"/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", 0}, {}};
+                           {"/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", 0},
+                           {"/system/fonts/NotoSansCJK-Regular.ttc", 2}, {}};
 const FontPick k_hant[] = {{"/System/Library/Fonts/STHeiti Medium.ttc", 0}, {"/System/Library/Fonts/Hiragino Sans GB.ttc", 0},
                            {"C:/Windows/Fonts/msjh.ttc", 0},
                            {"/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", 3},
@@ -302,14 +307,16 @@ const FontPick k_hant[] = {{"/System/Library/Fonts/STHeiti Medium.ttc", 0}, {"/S
                            {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 3},
                            {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 3},
                            {"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0},
-                           {"/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", 0}, {}};
+                           {"/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", 0},
+                           {"/system/fonts/NotoSansCJK-Regular.ttc", 3}, {}};
 const FontPick k_korean[] = {{"/System/Library/Fonts/AppleSDGothicNeo.ttc", 4},  // (SemiBold)
                              {"C:/Windows/Fonts/malgunbd.ttf", 0}, {"C:/Windows/Fonts/malgun.ttf", 0},
                              {"/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", 0},
                              {"/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", 1},
                              {"/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc", 1},
                              {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 1},
-                             {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 1}, {}};
+                             {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 1},
+                             {"/system/fonts/NotoSansCJK-Regular.ttc", 1}, {}};
 
 bool pick(const FontPick *list, FontFile *out, int *face) {
     for (const FontPick *f = list; f->path; f++) {
