@@ -1194,8 +1194,9 @@ extern "C" bool crash_consent_popup(float s, ImFont *title) {
                                        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::PopStyleVar();
     if (!open) return false;
-    // (the first setup's page behind takes the cursor for its first row a few frames after this opens)
-    bool refocus = !ImGui::IsWindowFocused();
+    // The cursor on Enable, lit, whenever no button here has it: when it opens (on the start screen no button had it,
+    // and A did nothing) and when the first setup's page behind takes it for its first row a few frames later
+    bool refocus = !ImGui::IsWindowFocused() || ImGui::IsWindowAppearing() || !ImGui::GetFocusID();
     if (refocus) ImGui::SetWindowFocus();
     ImGui::PushTextWrapPos(0);
     if (title) ImGui::PushFont(title);
@@ -1215,7 +1216,8 @@ extern "C" bool crash_consent_popup(float s, ImFont *title) {
     static int frames;
     bool auto_press = test && ++frames == 20;
     if (ImGui::Button(L("Enable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "enable"))) pick = 1;
-    if (refocus) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+    // (lit after SetFocusID, which hides the cursor when the last input was the mouse)
+    if (refocus) ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow()), ImGui::SetNavCursorVisible(true);
     ImGui::SameLine(0, gap);
     ImGui::SetItemDefaultFocus();
     if (ImGui::Button(L("Disable"), ImVec2(bw, 44 * s)) || (auto_press && !strcmp(test, "disable"))) pick = 0;
@@ -1903,7 +1905,9 @@ static void bar_draw(ImGuiIO &io, float scale) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     // the keys
-    if (!ui_text_busy() && g_ask < 0 && g_notice.empty()) {
+    // (not under the crash reports question either: drawn after the bar, it would get the same Return / A - PR #260's
+    // Windows run)
+    if (!ui_text_busy() && g_ask < 0 && g_notice.empty() && !crashreport_should_ask()) {
         auto pressed = [](ImGuiKey a, ImGuiKey b, ImGuiKey c) {
             return ImGui::IsKeyPressed(a) || ImGui::IsKeyPressed(b) || ImGui::IsKeyPressed(c);
         };
