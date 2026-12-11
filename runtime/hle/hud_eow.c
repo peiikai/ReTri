@@ -56,7 +56,9 @@ static _Atomic uint64_t g_pane[NPANE];
 // value not ours is the game's new one, and ours is its value plus the move)
 static float g_ax[NPANE], g_ay[NPANE], g_sx[NPANE], g_sy[NPANE];
 static uint64_t g_was[NPANE];  // (the pane those are for)
-static atomic_bool g_scanning;
+static atomic_bool g_scanning, g_scan_stop;
+static pthread_t g_scan_thread;
+static bool g_scan_started;  // (g_scan_thread is to be joined)
 static volatile float g_slot_x[2], g_slot_y[2];  // (where the Y and X buttons' icons are drawn: layout units)
 static volatile bool g_slot_known[2];
 static uint64_t g_next_scan;
@@ -104,6 +106,7 @@ static void *scan(void *arg) {
         uint64_t a = g_ra[r] > lo ? g_ra[r] : lo, e = g_ra[r] + g_rs[r] < hi ? g_ra[r] + g_rs[r] : hi;
         a = (a + 7) & ~7ull;
         for (const uint64_t *w = (const uint64_t *)(uintptr_t)a, *end = (const uint64_t *)(uintptr_t)e; w < end; w++) {
+            if (!((uintptr_t)w & 0xFFFF) && g_scan_stop) goto out;
             uint64_t v = *w;
             if (v != key[HEARTS] && v != key[MAP] && v != key[SLOT_Y]) continue;  // (the other names share these)
             uint64_t p = (uint64_t)(uintptr_t)w - 0xB0;
@@ -112,9 +115,21 @@ static void *scan(void *arg) {
                 if (!g_pane[i] && v == key[i] && is_pane(p, i)) g_pane[i] = p, found++;
         }
     }
+out:
     LOG("[hud] EoW: %d more panes found in %.0f ms\n", found, (plat_now_ns() - t0) / 1e6);
     g_scanning = false;
     return NULL;
+}
+
+// A reboot, once the game's threads have stopped and before the renderer lets the guest heap go (runtime/main.c teardown):
+// with the heap placed as GPU memory (VK_EXT_map_memory_placed) it's unmapped there, and a scan takes long enough to
+// still be reading it. Found panes are dropped too: the next boot's are elsewhere.
+void hud_eow_stop(void) {
+    g_scan_stop = true;
+    if (g_scan_started) pthread_join(g_scan_thread, NULL);
+    g_scan_started = false;
+    g_scan_stop = false;
+    for (int i = 0; i < NPANE; i++) g_pane[i] = 0;
 }
 
 static void set_xy(int i, uint64_t p, float x, float y) {
@@ -165,9 +180,9 @@ void hud_eow_tick(void) {
     if (on && missing && now >= g_next_scan) {
         g_next_scan = now + (needed ? 120 : 1800);
         g_scanning = true;
-        pthread_t t;
-        if (pthread_create(&t, NULL, scan, NULL) == 0) pthread_detach(t);
-        else g_scanning = false;
+        if (g_scan_started) pthread_join(g_scan_thread, NULL);  // (the last scan's: ended)
+        g_scan_started = pthread_create(&g_scan_thread, NULL, scan, NULL) == 0;
+        if (!g_scan_started) g_scanning = false;
         return;
     }
     // where things go, in layout units: the screen's spare height above the 16:9 band (a tablet, a tall window), its

@@ -1032,7 +1032,8 @@ static bool sync_shaders(void) {
 static pthread_mutex_t translate_lock = PTHREAD_MUTEX_INITIALIZER;  // (compute shaders translate on the game thread)
 static Job *tjobs_head, *tjobs_tail;
 static pthread_mutex_t tjobs_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t tjobs_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t tjobs_cond = PTHREAD_COND_INITIALIZER, tjobs_idle = PTHREAD_COND_INITIALIZER;
+static bool tjobs_running;  // (tjobs_lock) the translator is in a job
 static void *translator(void *a) {
     (void)a;
     plat_thread_default_core();
@@ -1042,11 +1043,29 @@ static void *translator(void *a) {
         Job *j = tjobs_head;
         tjobs_head = j->next;
         if (!tjobs_head) tjobs_tail = NULL;
+        tjobs_running = true;
         pthread_mutex_unlock(&tjobs_lock);
         j->fn(j->arg);
         free(j);
+        pthread_mutex_lock(&tjobs_lock);
+        tjobs_running = false;
+        pthread_cond_signal(&tjobs_idle);
+        pthread_mutex_unlock(&tjobs_lock);
     }
     return NULL;
+}
+// A reboot (vk_exec_reset; the render thread is drained, so nothing new comes): a job reads the game's shader code from
+// the guest heap, which is unmapped next. The queued ones are dropped (their programs are too), the running one finishes.
+static void translate_stop(void) {
+    pthread_mutex_lock(&tjobs_lock);
+    while (tjobs_head) {
+        Job *j = tjobs_head;
+        tjobs_head = j->next;
+        free(j);
+    }
+    tjobs_tail = NULL;
+    while (tjobs_running) pthread_cond_wait(&tjobs_idle, &tjobs_lock);
+    pthread_mutex_unlock(&tjobs_lock);
 }
 static bool sync_shaders(void);
 static void run_translate(void (*fn)(void *), void *arg) {
@@ -1062,19 +1081,20 @@ static void run_translate(void (*fn)(void *), void *arg) {
     pthread_mutex_unlock(&tjobs_lock);
 }
 
+// the worker threads, at the first job (run_job is called from the render, translator and worker threads: started
+// once): first entry into an area builds dozens of pipelines at once, so most of the CPU (draws wait for them)
+static void workers_start_once(void) {
+    int n = plat_cpu_count();  // (the process's affinity mask: a process held to a few cores, few workers)
+    if (n <= 0) n = SDL_GetNumLogicalCPUCores();
+    n -= 4;
+    if (n < 4) n = 4;
+    if (n > 16) n = 16;
+    for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
+}
 static void run_job(void (*fn)(void *), void *arg) {
     if (sync_shaders()) { fn(arg); return; }
-    static bool started;
-    if (!started) {
-        started = true;
-        // first entry into an area builds dozens of pipelines at once: use most of the CPU (draws wait for them)
-        int n = plat_cpu_count();  // (the process's affinity mask: a process held to a few cores, few workers)
-        if (n <= 0) n = SDL_GetNumLogicalCPUCores();
-        n -= 4;
-        if (n < 4) n = 4;
-        if (n > 16) n = 16;
-        for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, NULL); }
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, workers_start_once);
     Job *j = malloc(sizeof *j);
     j->fn = fn; j->arg = arg; j->next = NULL;
     pthread_mutex_lock(&jobs_lock);
@@ -1564,6 +1584,24 @@ static float vp_sx = 1, vp_sy = 1, vp_ox = 0, vp_oy = 0;
 static float tex_sc[2][64][2];
 static float tex_fr[2][64][2];  // per bound texture slot: the part of the texture the contents occupy (Dynamic)
 static uint32_t tex_wh[2][64][2];
+// Screen captures of the boxed frame (capture_from_box, as renderer.m): the latest ones (and whole copies of them)
+#define NCAP 8
+static NvnTexture *g_cap[NCAP];
+static bool tex_cap[64];          // per fragment texture slot of the draw: a capture
+static NvnTexture *texinfo_tex;   // (texture_info: the texture it looked up, or NULL)
+static void capture_note(NvnTexture *t, bool on) {
+    int at = -1;
+    for (int i = 0; i < NCAP; i++) if (g_cap[i] == t) at = i;
+    if (at >= 0 && !on) g_cap[at] = NULL;
+    if (at >= 0 || !on) return;
+    for (int i = 0; i < NCAP; i++) if (!g_cap[i]) at = i;
+    if (at < 0) memmove(g_cap, g_cap + 1, sizeof g_cap[0] * (NCAP - 1)), at = NCAP - 1;
+    g_cap[at] = t;
+}
+static bool capture_of(NvnTexture *t) {
+    for (int i = 0; t && i < NCAP; i++) if (g_cap[i] == t) return true;
+    return false;
+}
 
 // ================================================================== render passes
 static VkFormat pass_color[8], pass_depth, pass_stencil;
@@ -2069,7 +2107,7 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 
 // ================================================================== programs
 #define MAX_BIND 96
-typedef struct {
+typedef struct Prog_ {
     ShaderInfo *vi, *fi;
     uint64_t code[2], cmax[2];  // translation inputs (copied: translated on the translator thread)
     uint32_t csize[2];          // (their compiler constants' size, at code + cmax: maxwell_const_data)
@@ -2088,6 +2126,7 @@ typedef struct {
     struct PipeMemo *pmemo;     // (render thread) draw_'s pipeline key memo for this program
     bool reuse;                 // set reuse (stage_set): some uniform buffers are dynamic, sets are kept while their contents repeat
     struct SetCache *scache[2]; // (render thread) stage_set's last set per set index
+    uint64_t t_new;             // (game programs: when the draw path made it, for the miss log)
 } Prog;
 
 // ---- descriptor set reuse (graphics programs; port of vk-draw-cpu-2 d50bbce)
@@ -2196,6 +2235,7 @@ static bool spirv_strip_early_tests(uint32_t *w, size_t *nwords) {
     return false;
 }
 
+static void miss_prog_note(const struct Prog_ *p);
 static void compile_program(void *arg) {
     Prog *p = arg;
     uint64_t t0 = SDL_GetTicksNS();
@@ -2203,7 +2243,7 @@ static void compile_program(void *arg) {
     size_t nv = 0, nf = 0;
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, "vs", &nv);
     uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, "fs", &nf) : NULL;
-    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); return; }
+    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); miss_prog_note(p); return; }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
     p->vs = vk_module(sv, nv);
@@ -2218,6 +2258,7 @@ static void compile_program(void *arg) {
     atomic_store(&p->state, p->vs && p->fs ? 1 : 2);
     build_end(bs);
     slow_build(t0, "modules vs/fs", p->code[0], p->code[1]);
+    miss_prog_note(p);
 }
 
 // EoW's rift mask (fragment hash 44b584f0d922d49d) reads the rift map (slot 3) five times: at the point and +-1/512
@@ -2269,11 +2310,13 @@ static bool translate_program_now(Prog *p) {
     if (!p->vi->msl) {
         LOG("[shader] VS translate failed: %s (code %llx)\n", p->vi->error, (unsigned long long)p->code[0]);
         atomic_store(&p->state, 2);
+        miss_prog_note(p);
         return false;
     }
     if (!p->fi->msl) {
         LOG("[shader] FS translate failed: %s\n", p->fi->error);
         atomic_store(&p->state, 2);
+        miss_prog_note(p);
         return false;
     }
     p->vs_uses_vid = strstr(p->vi->msl, "gl_VertexIndex") != NULL;
@@ -2404,6 +2447,7 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
         shader_first_visit("program", vh, fh, ck);
     }
     Prog *p = calloc(1, sizeof *p);
+    p->t_new = SDL_GetTicksNS();  // (the miss log's program wait)
     prog_fp_check(p, np);  // (takes the fingerprint)
     prog_tab[slot].key = h;
     prog_tab[slot].prog = p;
@@ -2605,7 +2649,9 @@ typedef struct {
     uint32_t write_mask[8];
 } PipeKey;
 
-typedef struct Pipe { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; _Atomic(struct Pipe *) recol_pp; } Pipe;  // state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant
+// state: 0 building, 1 ready, 2 failed; recol_pp: its RECOLOUR variant; t_miss: when the game's first draw needed it
+// (0: prepared), for the miss log
+typedef struct Pipe { PipeKey k; uint64_t hash; VkPipeline pipe; _Atomic int state; _Atomic(struct Pipe *) recol_pp; uint64_t t_miss; } Pipe;
 // (record.c, at the bind) the pipeline of a Pipe: NULL while it builds (wait: sleeps until it is done) or failed
 static VkPipeline pipe_resolve(void *obj, bool wait) {
     Pipe *pp = obj;
@@ -2743,10 +2789,19 @@ typedef struct {
     VkPipelineDynamicStateCreateInfo dy;
     VkPipelineRenderingCreateInfo ri;
     VkGraphicsPipelineCreateInfo pi;
-    VkSpecializationMapEntry spe;  // (k->recol: RECOLOUR = true)
-    VkBool32 spv;
-    VkSpecializationInfo spi;
+    VkSpecializationMapEntry spe[2];  // (k->recol: RECOLOUR = true; LARECOMP_VK_COLD: the nonce)
+    struct { VkBool32 recol; uint32_t nonce; } spv;
+    VkSpecializationInfo spi[2];      // [0] vertex, [1] fragment
 } PipeCI;
+
+// LARECOMP_VK_COLD=<n> (tests): every graphics pipeline gets a specialization constant no shader reads, with this
+// value, so the driver's own shader caches have none of them: a cold first launch, without clearing the driver's
+// cache (which other programs share). A new value per run. 0 / unset: off.
+static uint32_t cold_nonce(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("LARECOMP_VK_COLD"); v = e ? (int)(strtoul(e, NULL, 0) & 0x7fffffff) : 0; }
+    return (uint32_t)v;
+}
 
 static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
     memset(c, 0, sizeof *c);
@@ -2754,11 +2809,17 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
         .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = k->prog->vs, .pName = "main"};
     c->stages[1] = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
         .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = k->a2c && k->prog->fs_late ? k->prog->fs_late : k->prog->fs, .pName = "main"};
-    if (k->recol) {
-        c->spe = (VkSpecializationMapEntry){RECOLOUR_SPEC_ID, 0, sizeof(VkBool32)};
-        c->spv = VK_TRUE;
-        c->spi = (VkSpecializationInfo){1, &c->spe, sizeof c->spv, &c->spv};
-        c->stages[1].pSpecializationInfo = &c->spi;
+    uint32_t nonce = cold_nonce(), ne = 0;
+    if (k->recol) c->spe[ne++] = (VkSpecializationMapEntry){RECOLOUR_SPEC_ID, 0, sizeof(VkBool32)}, c->spv.recol = VK_TRUE;
+    if (nonce) {
+        c->spe[ne++] = (VkSpecializationMapEntry){0x7ffe, 4, 4};  // (no shader declares this id)
+        c->spv.nonce = nonce;
+        c->spi[0] = (VkSpecializationInfo){1, &c->spe[ne - 1], sizeof c->spv, &c->spv};
+        c->stages[0].pSpecializationInfo = &c->spi[0];
+    }
+    if (ne) {
+        c->spi[1] = (VkSpecializationInfo){ne, c->spe, sizeof c->spv, &c->spv};
+        c->stages[1].pSpecializationInfo = &c->spi[1];
     }
     uint32_t na = 0, nb = 0, nd = 0;
     for (int i = 0; i < 32; i++)
@@ -2812,6 +2873,43 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
                                            .pDynamicState = &c->dy, .layout = k->prog->layout};
 }
 
+// ---- miss log: how long the game's draws waited for a pipeline no list had (prepared ones aren't counted)
+// "[shader] miss ready" for the first 60, then a running summary every 25 misses and at exit: how long their draws
+// were skipped from the first draw that needed the pipeline, and apart from that how long new programs took to
+// translate and compile ("program wait"). For A/B runs of shader and pipeline work (with LARECOMP_VK_COLD for a cold
+// driver cache).
+static pthread_mutex_t miss_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t n, wait_ns, wait_max, prog_n, prog_ns, prog_max; } miss;
+static void miss_summary(const char *when) {  // (miss_lock held)
+    if (!miss.n && !miss.prog_n) return;
+    LOG("[shader] misses %s: %llu pipelines, draws skipped for %.0f ms in all (avg %.1f, max %.0f); "
+        "program wait %llu programs, %.0f ms in all (avg %.1f, max %.0f)\n", when, (unsigned long long)miss.n,
+        miss.wait_ns / 1e6, miss.n ? miss.wait_ns / 1e6 / miss.n : 0.0, miss.wait_max / 1e6, (unsigned long long)miss.prog_n,
+        miss.prog_ns / 1e6, miss.prog_n ? miss.prog_ns / 1e6 / miss.prog_n : 0.0, miss.prog_max / 1e6);
+}
+static void miss_atexit(void) { pthread_mutex_lock(&miss_lock); miss_summary("at exit"); pthread_mutex_unlock(&miss_lock); }
+static void miss_note(const Pipe *pp) {
+    if (!pp->t_miss) return;
+    uint64_t w = SDL_GetTicksNS() - pp->t_miss;
+    pthread_mutex_lock(&miss_lock);
+    if (!miss.n && !miss.prog_n) atexit(miss_atexit);
+    miss.n++, miss.wait_ns += w;
+    if (w > miss.wait_max) miss.wait_max = w;
+    if (miss.n <= 60) LOG("[shader] miss ready: draws skipped for %.1f ms\n", w / 1e6);
+    if (miss.n % 25 == 0) miss_summary("so far");
+    pthread_mutex_unlock(&miss_lock);
+}
+static void miss_prog_note(const struct Prog_ *p_) {  // a game program's translation and modules are done (or failed)
+    const Prog *p = (const Prog *)p_;
+    if (!p->t_new) return;
+    uint64_t w = SDL_GetTicksNS() - p->t_new;
+    pthread_mutex_lock(&miss_lock);
+    if (!miss.n && !miss.prog_n) atexit(miss_atexit);
+    miss.prog_n++, miss.prog_ns += w;
+    if (w > miss.prog_max) miss.prog_max = w;
+    pthread_mutex_unlock(&miss_lock);
+}
+
 static void build_pipeline(void *arg) {
     Pipe *pp = arg;
     PipeKey *k = &pp->k;
@@ -2839,6 +2937,7 @@ static void build_pipeline(void *arg) {
     atomic_fetch_add(&stat_compiles, 1);
     atomic_store(&pp->state, r == VK_SUCCESS ? 1 : 2);
     slow_build(t0, "pipeline vs/fs", k->prog->code[0], k->prog->code[1]);
+    if (r == VK_SUCCESS) miss_note(pp);  // (a failed one's draws stay skipped: not a wait)
 }
 
 // Dynamic vertex input (g_vk.vids): the draw's layout, as build_pipeline would bake it in
@@ -4865,9 +4964,10 @@ static void gc_remembered_save(void) {
     if (!f) return;
     for (int k = 0; k < gc_n; k++)
         if (gc_remembered[k]) fprintf(f, "%llx\n", (unsigned long long)((uint64_t)k << gc_shift));
-    fclose(f);
-    remove("cache/gmem_chunks.txt");
-    rename("cache/gmem_chunks.txt.tmp", "cache/gmem_chunks.txt");
+    bool ok = !ferror(f);
+    ok &= fclose(f) == 0;
+    // (replaced in one step: removing the old list first lost it whenever the rename then failed)
+    if (!ok || !plat_replace_file("cache/gmem_chunks.txt.tmp", "cache/gmem_chunks.txt")) remove("cache/gmem_chunks.txt.tmp");
 }
 static void gc_remember(int k) {
     if (gc_remembered[k]) return;
@@ -6234,6 +6334,7 @@ static int g_cs_n;  // (compute program table below)
 // address (the old Prog / Pipe objects are leaked, so pipeline keys holding their pointers can't collide), compute
 // programs, shared copies - and the heap import: its pages are replaced (re-imported on first use).
 void vk_exec_reset(void) {
+    translate_stop();
     memset(prog_tab, 0, sizeof prog_tab);
     memset(pipe_tab, 0, sizeof pipe_tab);
     key_gen++;  // (the key memo: the tables' answers are gone)
@@ -6335,6 +6436,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     wh[0] = wh[1] = 0;
     fr[0] = fr[1] = 1;
     NvnTexEntry *ent = NULL;  // (shadow slots: what the view came from)
+    texinfo_tex = NULL;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = ent = &((NvnTexEntry *)st.tpool->entries)[tic];
         if (g_interp_log) e = ent = (NvnTexEntry *)interp_texentry(stage, i, e, sizeof *e);  // (frame interpolation: the frame's entry)
@@ -6360,6 +6462,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             renderer_texture_scale(e->tex, &sc[0], &sc[1]);
             renderer_texture_fraction(e->tex, &fr[0], &fr[1]);
             wh[0] = e->tex->width; wh[1] = e->tex->height;
+            texinfo_tex = e->tex;
             for (int k = 0; k < nfeedback; k++)
                 if (e->tex == feedback_tex[k] && (st_->type == TEXTYPE_2D || st_->type == TEXTYPE_2D_ARRAY)) {
                     view = feedback_view[k];
@@ -7821,6 +7924,7 @@ static void draw_(CmdRec *r, bool indexed) {
                 }
                 pp = calloc(1, sizeof *pp);
                 pp->k = k;
+                pp->t_miss = SDL_GetTicksNS();
                 run_job(build_pipeline, pp);
             }
             pipe_tab[pslot].key = ph;
@@ -8003,6 +8107,7 @@ static void draw_(CmdRec *r, bool indexed) {
     for (int i = 0; i < pr->fi->ntex && i < 64; i++) {
         float sc[2], fr[2]; uint32_t wh[2];
         texture_info(1, pr->fi, i, &fii[i], sc, wh, fr);
+        tex_cap[i] = capture_of(texinfo_tex);
         tex_sc[1][i][0] = sc[0]; tex_sc[1][i][1] = sc[1]; tex_wh[1][i][0] = wh[0]; tex_wh[1][i][1] = wh[1];
         tex_fr[1][i][0] = fr[0]; tex_fr[1][i][1] = fr[1];
     }
@@ -8061,11 +8166,13 @@ static void draw_(CmdRec *r, bool indexed) {
             // (the pause screen's backdrop first: the HUD's stretch stays on for the pause screen's first frames, while
             // the world still counts as on screen, and would keep the backdrop boxed until it went off)
             extern const void *pause_fill_ubo(const float *u, uint64_t size, float k, float ky);
-            hud_u = pause_fill_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
+            bool cap = false;  // (a pane showing a screen capture of the box stays in it: capture_from_box)
+            for (int i = 0; i < pr->fi->ntex && i < 64; i++) cap |= tex_cap[i];
+            if (!cap) hud_u = pause_fill_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
             extern const void *hud_corners_ubo(const float *u, uint64_t size, float k, float ky);
             if (!hud_u) hud_u = hud_corners_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
             extern const void *widescreen_spot_ubo(const float *u, uint64_t size, float k, float ky);  // (layouts at a spot on screen)
-            if (!hud_u) hud_u = widescreen_spot_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
+            if (!hud_u && !cap) hud_u = widescreen_spot_ubo((const float *)(uintptr_t)st.ubuf[0][0].addr, st.ubuf[0][0].size, hud_k, hud_ky);
         }
     }
     Range hud_ubuf = st.ubuf[0][0];
@@ -8483,6 +8590,26 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
                                 int sw, int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh);
 static bool depth_copy_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d, uint32_t slv, uint32_t sly, int sx, int sy, int sw,
                             int sh, uint32_t dlv, uint32_t dly, int dx, int dy, int dw, int dh, bool sten_export);
+// A layout pane's screen capture on a window that isn't 16:9 (EoW's echo list grabs rows 310-810 of its 1920x1080
+// frame into a 1920x500 texture and shows it as the band behind the echoes): the capture takes the centred 16:9 box's
+// part of the frame, where the band is drawn, as renderer.m's capture_from_box (the reasons are there). Without it the
+// band showed the window's whole width squeezed, the world beside it sliding past as a ghost at the band's ends when
+// the list scrolled (issue #230, 3840x1600 on an RTX 3080).
+static void capture_from_box(NvnTexture *s, NvnTexture *d, float ssx, float ssy, float dsx, float dsy, const int32_t *sr,
+                             int *sx0, int *sy0, int *sw, int *sh) {
+    if (!game_other() || fabsf(ssx - ssy) <= 0.01f * ssy || fabsf(dsx - dsy) > 0.01f * dsy || !renderer_texture_presented(s) ||
+        renderer_format_is_depth(s->format)) {
+        // (a capture copied whole into another texture stays one)
+        capture_note(d, capture_of(s) && s->width == d->width && s->height == d->height && !sr[0] && !sr[1]);
+        return;
+    }
+    float u = fminf(ssx, ssy);
+    float ox = s->width * (ssx - u) * 0.5f, oy = s->height * (ssy - u) * 0.5f;
+    *sx0 = (int)lroundf(ox + sr[0] * u), *sy0 = (int)lroundf(oy + sr[1] * u);
+    *sw = (int)lroundf((sr[3] ? sr[3] : (int32_t)s->width) * u), *sh = (int)lroundf((sr[4] ? sr[4] : (int32_t)s->height) * u);
+    capture_note(d, true);
+}
+
 static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t flags) {
     snap_reason = "tex2tex"; snapshots_invalidate(NULL);
     NvnTexture *st_ = (NvnTexture *)(uintptr_t)src->tex, *dt = (NvnTexture *)(uintptr_t)dst->tex;
@@ -8528,6 +8655,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
         if (!dr[4]) dh = dch - dy0;
         if (same_part && sx0 == 0 && sy0 == 0 && dx0 == 0 && dy0 == 0 && sw == scw && sh == sch && dw == dcw && dh == dch)
             sw = dw = slw, sh = dh = slh;  // (the same part of images of one size: the whole image, which may alias)
+        capture_from_box(st_, dt, ssx, ssy, dsx, dsy, sr, &sx0, &sy0, &sw, &sh);
         if (sx0 + sw > slw) sw = slw - sx0;
         if (sy0 + sh > slh) sh = slh - sy0;
         if (dx0 + dw > dlw) dw = dlw - dx0;

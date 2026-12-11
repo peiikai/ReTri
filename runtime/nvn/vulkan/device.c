@@ -109,10 +109,14 @@ static bool lazy_heap_predicted(bool budget_ext, bool *probe) {
     uint64_t lim = g_vk.props.limits.maxStorageBufferRange;
     if (lim && lim < HEAP_MAX) return true;  // (UHD 770 main pass: lazy 8.4 ms, 512 MB windows 8.5)
 #ifdef _WIN32
-    // The Windows AMD integrated driver accepts one import of the whole heap (the probe writes both ends) and then
-    // faults a shader read of it: device lost, as soon as a save loads. Chunks stay inside the pages it maps.
-    if (g_vk.props.vendorID == 0x1002 && g_vk.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+    // AMD's Windows driver accepts one import of the whole heap (the probe writes both ends) but takes a storage
+    // buffer's byte offsets of 2 GB and more as signed 32-bit: an access there lands 4 GB lower. The integrated GPUs
+    // lost the device as soon as a save loaded; an RX 9070 XT (driver 26.11.2) faulted writing the snapshot ring past
+    // 2 GB after a warp, and read zeros there before (#200, #149: a dark picture). Chunks are buffers of 16 MB.
+    if (g_vk.props.vendorID == 0x1002) {
+        LOG("[vk] guest heap: imported in chunks (AMD on Windows: storage offsets past 2 GB; LARECOMP_VK_GMEM_LAZY=0: one import)\n");
         return true;
+    }
 #endif
 #ifdef __linux__
     // RADV / PanVK with the dma-buf heap (exec.c guest_heap_dmabuf): no import at all, so whole_import_fits doesn't apply; any
