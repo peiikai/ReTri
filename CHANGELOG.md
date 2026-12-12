@@ -29,6 +29,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Game code build: the slowest files compile first, so a first build takes about a quarter less time.
 
 ### Fixed
+- Android: menus in Chinese, Japanese and Korean showed "?" instead of the characters (#246).
+- Android: Quit in the menu now has a Quit button that closes the game. On iPhone and iPad, where apps don't close
+  themselves, the entry is gone (#259).
+
+## [0.2.2] - 2026-12-11
+
+### Fixed
 - Linux, Android, iPhone and iPad: the game's text in Simplified Chinese no longer shows boxes instead of many
   characters (#259).
 - Text with bytes that aren't valid UTF-8 (as some translation mods have) no longer stops the game. The bad bytes
@@ -46,9 +53,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   screen.
 - Windows: AMD cards no longer crash (device lost) after a warp, and the picture no longer turns dark (#200,
   #149, #223).
-- Android: menus in Chinese, Japanese and Korean showed "?" instead of the characters (#246).
-- Android: Quit in the menu now has a Quit button that closes the game. On iPhone and iPad, where apps don't close
-  themselves, the entry is gone (#259).
 
 ## [0.2.1] - 2026-12-07
 
