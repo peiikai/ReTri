@@ -801,12 +801,22 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
 // submission that allocated from it has completed. Without resizable BAR the device-local host-visible memory is a
 // small window (256 MB on a GTX 1060): once it's full, later chunks go to system memory (issue #45: it stopped the
 // game with "out of device memory").
-#define CHUNK_SIZE (64ull << 20)
+// LARECOMP_VK_RING_CHUNK_MB=<MB> (test, with LARECOMP_VK_RING_CHUNKS): smaller chunks, so a scene's ordinary uploads
+// fill a capped ring as a big upload burst fills a PC's whole memory (issue #274)
+static uint64_t ring_chunk_size(void) {
+    static uint64_t size;
+    if (!size) { const char *e = getenv("LARECOMP_VK_RING_CHUNK_MB"); size = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 64) << 20; }
+    return size;
+}
+#define CHUNK_SIZE ring_chunk_size()
 typedef struct { VkBuffer buf; VmaAllocation mem; uint8_t *ptr; uint64_t size, used, seq; } Chunk;
 static Chunk *chunks;
 static int nchunks, active = -1;
 
 static int new_chunk(uint64_t size) {
+    static int cap = -1;  // LARECOMP_VK_RING_CHUNKS=<n> (test): no more than n chunks, as on a PC whose memory holds no more
+    if (cap < 0) { const char *e = getenv("LARECOMP_VK_RING_CHUNKS"); cap = e ? atoi(e) : 0; }
+    if (cap > 0 && nchunks >= cap) return -1;
     chunks = realloc(chunks, (nchunks + 1) * sizeof *chunks);
     Chunk *c = &chunks[nchunks];
     memset(c, 0, sizeof *c);
