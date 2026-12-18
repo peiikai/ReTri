@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Windows, Linux and Android: the game no longer stops with "out of memory" on devices with 8 GB of RAM when a
+  place with many new textures loads, such as at some statues (#274).
 - Dark bands no longer cross the picture in some lit rooms when the game draws at a low resolution, such as in a
   very small window.
 - Less stutter the first time some places and effects show: 251 more shader variants are prepared on the start
