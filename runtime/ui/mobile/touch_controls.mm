@@ -419,12 +419,24 @@ static uint64_t eow_file_step(double t) {
         bool moved = fabsf(cy - g_eow_cy0) > 150, scrolled = !isnan(top) && !isnan(g_eow_top0) && fabsf(top - g_eow_top0) > 150;
         if (!moved && !scrolled) return 0;
         g_eow_waiting = false;
+        if (moved && (g_eow_cy0 - cy > 0 ? 1 : -1) != g_eow_dir) {  // (the other way: the list wrapped round)
+            eow_file_stop("wrapped", cy, want_y);
+            return 0;
+        }
     }
     if (fabsf(cy - want_y) <= EOW_ON_FILE) g_eow_bits = BIT(BTN_A);  // (on the file tapped)
     else {
         int dir = want_y < cy ? 1 : -1;  // (y up: lower is down)
-        if ((g_eow_dir && dir != g_eow_dir) || g_eow_presses >= 15) {  // (past it - a gap, or the list wrapped round)
+        if ((g_eow_dir && dir != g_eow_dir) || g_eow_presses >= 15) {  // (past it: a gap between files)
             eow_file_stop("passed it", cy, want_y);
+            return 0;
+        }
+        // a file that way to go to: above, a window over the cursor (a filled file's reports ~110 under its middle,
+        // the next file's middle is ~222 on); below, one well under it (not the cursor's own filled window, ~110 under)
+        bool file_that_way = false;
+        for (int i = 0; i < n && !file_that_way; i++) file_that_way = dir < 0 ? ys[i] > cy + 60 : ys[i] < cy - 150;
+        if (!file_that_way) {  // (past the list's end: no press, so no wrapping round)
+            eow_file_stop("no file that way", cy, want_y);
             return 0;
         }
         g_eow_dir = dir, g_eow_presses++;
