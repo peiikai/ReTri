@@ -96,10 +96,11 @@ static int role_of(const char *name) {
             {"ButtonA_", R_A}, {"ButtonB_", R_B}, {"ButtonX_", R_X}, {"ButtonY_", R_Y}, {"ButtonL_", R_L},
             {"ButtonR_", R_R}, {"ButtonZL_", R_ZL}, {"ButtonZR_", R_ZR}, {"ButtonPlus_", R_PLUS}, {"ButtonMinus_", R_MINUS},
             // the title's logo (Title.arc's Title; Event_Title.arc's copy is the story's title card: told apart by a
-            // level being loaded), the file list's files (Keep.arc FileOperate: L_Btn_FileOperate's W_BG_00) and its
-            // cursor, and the buttons under the picked file (FileSelect: Start, Copy, Delete; L_Btn_Com)
+            // level being loaded), the file list's files (Keep.arc FileOperate: L_Btn_FileOperate's W_BG_00; all three
+            // FileOperateWin: on the RP5 a filled file away from the cursor wasn't seen with _00 alone) and its cursor,
+            // and the buttons under the picked file (FileSelect: Start, Copy, Delete; L_Btn_Com)
             {"Title_00^", R_TITLE_LOGO}, {"TitleWW_", R_TITLE_LOGO}, {"TitleKO_", R_TITLE_LOGO},
-            {"TitleSC_", R_TITLE_LOGO}, {"TitleTC_", R_TITLE_LOGO}, {"FileOperateWin_00^", R_FILE_ENTRY},
+            {"TitleSC_", R_TITLE_LOGO}, {"TitleTC_", R_TITLE_LOGO}, {"FileOperateWin_0", R_FILE_ENTRY},
             {"FileOperateCursor_0", R_FILE_CURSOR}, {"ComCursor_0", R_COM_CURSOR}, {"ListButton_0", R_FILE_BUTTON},
         };
         for (unsigned i = 0; i < sizeof e / sizeof *e; i++)
@@ -317,7 +318,7 @@ int texpatch_eow_files(float *ys, int max, float *cursor_y) {
     for (int k = 0; k < SPOTS; k++) if (now - f[k].at <= recent && f[k].at > newest) newest = f[k].at;
     int n = 0;
     for (int k = 0; k < SPOTS && newest; k++) {
-        if (newest - f[k].at > 4000000ull) continue;  // (4 ms: within one frame's draws)
+        if (newest - f[k].at > 10000000ull) continue;  // (10 ms: one frame's draws, a phone's slow ones too)
         bool dup = false;
         for (int i = 0; i < n && !dup; i++) dup = fabsf(ys[i] - f[k].y) < 40;
         if (!dup && n < max) ys[n++] = f[k].y;

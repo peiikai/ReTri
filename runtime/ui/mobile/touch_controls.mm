@@ -375,7 +375,11 @@ static void eow_file_tap(float x, float y) {
         if (!isnan(cy) && fabsf(ys[i] - cy) < 111 && (cur < 0 || fabsf(ys[i] - cy) < fabsf(ys[cur] - cy))) cur = i;
     }
     static int nlog;
-    if (nlog++ < 16) LOG("[touch] EoW file tap at (%.0f, %.0f): %d files, cursor %.0f (file %d), file %d\n", lx, ly, n, cy, cur, want);
+    if (nlog++ < 16) {
+        char at[96] = "";
+        for (int i = 0; i < n && i < 8; i++) snprintf(at + strlen(at), sizeof at - strlen(at), " %.0f", ys[i]);
+        LOG("[touch] EoW file tap at (%.0f, %.0f): %d files (at%s), cursor %.0f (file %d), file %d\n", lx, ly, n, at, cy, cur, want);
+    }
     if (want < 0 || cur < 0) return;
     seq_start();  // (nav_tick: one press a step, the next once the game has moved, then A)
     g_eow_stepping = true, g_eow_waiting = g_eow_pressing = false, g_eow_steps = want - cur, g_eow_until = 0;
