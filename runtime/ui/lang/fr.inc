@@ -758,6 +758,10 @@
 {"Holding 30 fps", "Bloqué à 30 fps"},
 {"Game", "Jeu"},
 {"Render", "Rendu"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "Équiper"},
+{"Tap a file to play", "Touche une sauvegarde pour jouer"},
+{"Tap to start", "Touche pour commencer"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Nécessite « %s » sur « %s »."},
 {"Needs %s.", "Nécessite « %s »."},

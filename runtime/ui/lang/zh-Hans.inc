@@ -758,6 +758,10 @@
 {"Holding 30 fps", "保持 30 fps"},
 {"Game", "游戏"},
 {"Render", "渲染"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "装备"},
+{"Tap a file to play", "点击存档开始游戏"},
+{"Tap to start", "点击开始"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "需要将“%s”设为“%s”。"},
 {"Needs %s.", "需要开启“%s”。"},

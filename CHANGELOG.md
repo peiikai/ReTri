@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Android, iPhone and iPad: the title screen and the file list now work by touch, as in LAS Recomp. "Tap to start"
+  shows on the title, and "Tap a file to play" on the file list, where a tap on a file picks it. Both are in the
+  menu language (#302).
 - Windows: no more short dropouts in the game's sound. Tiny gaps of silence, about 35 a second, made it sound
   rough on some PCs.
 - Audio Output set to 5.1 no longer makes the game much quieter on stereo speakers and headphones: a device with

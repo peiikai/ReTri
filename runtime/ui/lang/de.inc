@@ -758,6 +758,10 @@
 {"Holding 30 fps", "Hält 30 fps"},
 {"Game", "Spiel"},
 {"Render", "Render"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "Ausrüsten"},
+{"Tap a file to play", "Spielstand antippen zum Spielen"},
+{"Tap to start", "Tippen zum Starten"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Benötigt „%s“ auf „%s“."},
 {"Needs %s.", "Benötigt „%s“."},

@@ -48,7 +48,7 @@
 
 enum { K_BC5, K_BC3, K_ASTC4, K_RGBA8, K_BC1, K_BC7, K_OTHER /* identified only */ };
 enum { R_A = 1, R_B, R_X, R_Y, R_L, R_R, R_ZL, R_ZR, R_PLUS, R_MINUS, R_HERO, R_SHEET, R_TUNIC, R_TUNIC_RED, R_TUNIC_BLUE,
-       R_HEART, R_SKIN, R_TITLE_LOGO, R_FILE_FRAME };
+       R_HEART, R_SKIN, R_TITLE_LOGO, R_FILE_FRAME, R_FILE_ENTRY, R_FILE_CURSOR, R_FILE_BUTTON };
 enum { STYLE_NINTENDO, STYLE_XBOX, STYLE_PS };
 // labels: R_A..R_MINUS = the button that role is on by default; or these
 enum { L_LS = 32, L_RS, L_DUP, L_DDOWN, L_DLEFT, L_DRIGHT, L_OTHER };
@@ -61,7 +61,7 @@ typedef struct {
     char name[32];
 } Ref;
 
-static Ref g_refs[96];
+static Ref g_refs[128];
 static int g_nrefs;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
@@ -91,10 +91,16 @@ static uint64_t rd64(const uint8_t *p) { return rd32(p) | (uint64_t)rd32(p + 4) 
 static bool g_scanning_link;  // (Playerlink.bfres: its face maps are Link's skin)
 
 static int role_of(const char *name) {
-    if (game_other()) {  // (EoW: only its button glyphs)
+    if (game_other()) {  // (EoW: its button glyphs, and what tells its title and file select apart)
         static const struct { const char *prefix; int role; } e[] = {
             {"ButtonA_", R_A}, {"ButtonB_", R_B}, {"ButtonX_", R_X}, {"ButtonY_", R_Y}, {"ButtonL_", R_L},
             {"ButtonR_", R_R}, {"ButtonZL_", R_ZL}, {"ButtonZR_", R_ZR}, {"ButtonPlus_", R_PLUS}, {"ButtonMinus_", R_MINUS},
+            // the title's logo (Title.arc's Title; Event_Title.arc's copy is the story's title card: told apart by a
+            // level being loaded), the file list's files (Keep.arc FileOperate: L_Btn_FileOperate's W_BG_00) and its
+            // cursor, and the buttons under the picked file (FileSelect: Start, Copy, Delete; L_Btn_Com)
+            {"Title_00^", R_TITLE_LOGO}, {"TitleWW_", R_TITLE_LOGO}, {"TitleKO_", R_TITLE_LOGO},
+            {"TitleSC_", R_TITLE_LOGO}, {"TitleTC_", R_TITLE_LOGO}, {"FileOperateWin_00^", R_FILE_ENTRY},
+            {"FileOperateCursor_0", R_FILE_CURSOR}, {"ComCursor_0", R_FILE_CURSOR}, {"ListButton_0", R_FILE_BUTTON},
         };
         for (unsigned i = 0; i < sizeof e / sizeof *e; i++)
             if (!strncmp(name, e[i].prefix, strlen(e[i].prefix))) return e[i].role;
@@ -158,7 +164,7 @@ static void scan_bntx(const uint8_t *b, size_t len, bool sheet) {
         if (data + size > len) continue;
         int kind = (fmt >> 8) == 0x1e ? K_BC5 : (fmt >> 8) == 0x1c ? K_BC3 : (fmt >> 8) == 0x2d ? K_ASTC4 :
                    (fmt >> 8) == 0x0b ? K_RGBA8 : (fmt >> 8) == 0x1a ? K_BC1 : (fmt >> 8) == 0x20 ? K_BC7 : -1;
-        if (kind < 0 && (role == R_TITLE_LOGO || role == R_FILE_FRAME)) kind = K_OTHER;  // (the logo: 0x09, never decoded)
+        if (kind < 0 && role >= R_TITLE_LOGO) kind = K_OTHER;  // (identified only: the logo is 0x09, never decoded)
         if (kind < 0 || (sheet && kind != K_RGBA8 && kind != K_BC7)) continue;
         add_ref(role, kind, (fmt & 0xff) == 6, w, h, levels, b + data, size, name, rd32(t + 36) & 7);
     }
@@ -237,6 +243,7 @@ static void load_refs(void) {
     if (game_other()) {  // Echoes of Wisdom: its button glyphs only
         scan_sarc("region_common/ui/GameMain.arc");
         scan_sarc("region_common/ui/Keep.arc");
+        scan_sarc("region_common/ui/Title.arc");
         size_t len;
         uint8_t *f = read_all("region_common/ui/Pictogram.bffnt", &len);
         if (f) {
@@ -245,7 +252,7 @@ static void load_refs(void) {
                 if (!memcmp(f + i, "BNTX\0\0\0\0", 8)) { scan_bntx(f + i, len - i, true); break; }
             free(f);
         }
-        LOG("[texpatch] %d known textures (button glyphs, pictogram sheet)\n", g_nrefs);
+        LOG("[texpatch] %d known textures (button glyphs, pictogram sheet, title, file select)\n", g_nrefs);
         return;
     }
     scan_sarc("region_common/ui/Game.arc");
@@ -289,7 +296,34 @@ static int ref_of(int role) {
 static TexLayout g_tunic_layout;  // (the game's tunic texture: its levels' places in the map's data)
 static bool g_tunic_layout_ok;
 
-static _Atomic uint64_t g_screen_seen[2];  // when the title's logo / the file select's frame was last drawn
+static _Atomic uint64_t g_screen_seen[3];  // when the title's logo / the file select's frame / (EoW) a button was last drawn
+// EoW's file list: where its files and its cursor were drawn lately (layout units: 1920 x 1080, y up, origin in the middle)
+typedef struct { float x, y; uint64_t at; } Spot;
+#define SPOTS 32
+static Spot g_file_at[SPOTS], g_cursor_at[SPOTS];
+static _Atomic unsigned g_file_next, g_cursor_next;
+
+int texpatch_eow_files(float *ys, int max, float *cursor_y) {
+    uint64_t now = plat_now_ns(), recent = 80000000ull;  // (a few frames: the newest place of each)
+    int n = 0;
+    for (int k = 0; k < SPOTS; k++) {
+        Spot s = g_file_at[k];
+        if (now - s.at > recent) continue;
+        bool dup = false;
+        for (int i = 0; i < n && !dup; i++) dup = fabsf(ys[i] - s.y) < 40;
+        if (!dup && n < max) ys[n++] = s.y;
+    }
+    for (int i = 1; i < n; i++)  // (top first)
+        for (int j = i; j > 0 && ys[j] > ys[j - 1]; j--) { float t = ys[j]; ys[j] = ys[j - 1], ys[j - 1] = t; }
+    uint64_t best = 0;
+    *cursor_y = NAN;
+    for (int k = 0; k < SPOTS; k++) {
+        Spot s = g_cursor_at[k];
+        if (now - s.at > recent || s.at <= best || fabsf(s.x) > 300) continue;  // (the list's: in the middle)
+        best = s.at, *cursor_y = s.y;
+    }
+    return n;
+}
 // ------------------------------------------------------------------ Echoes of Wisdom: the echo and item icons
 // The echoes' and items' icons (IconCopyActor.arc, IconItem.arc), known by a hash of their data as stored, so the
 // touch controls can show what's on Y (texpatch_eow_y_icon). Ids from TEXPATCH_EOW_ICON_BASE (identified only).
@@ -431,6 +465,11 @@ void texpatch_note_draw_at(int id, const float *ui, uint64_t size) {
         g_icon_at[id - TEXPATCH_EOW_ICON_BASE][1] = ok ? ui[23] : NAN;
     }
     int r = id >= 0 && id < g_nrefs ? g_refs[id].role : 0, k = r == R_Y ? 0 : r == R_X ? 1 : r == R_A ? 2 : -1;
+    if ((r == R_FILE_ENTRY || r == R_FILE_CURSOR) && ui && size >= 24 * 4) {  // (EoW's file list: where each is)
+        Spot *ring = r == R_FILE_ENTRY ? g_file_at : g_cursor_at;
+        unsigned j = atomic_fetch_add(r == R_FILE_ENTRY ? &g_file_next : &g_cursor_next, 1) % SPOTS;
+        ring[j].x = ui[19], ring[j].y = ui[23], ring[j].at = plat_now_ns();
+    }
     if (k >= 0 && ui && size >= 24 * 4) {  // (the HUD's buttons' letters: which is which in Swordfighter Form)
         unsigned j = atomic_fetch_add(&g_letter_next[k], 1) % 8;
         g_letter_at[k][j].x = ui[19], g_letter_at[k][j].y = ui[23], g_letter_at[k][j].at = plat_now_ns();
@@ -445,10 +484,16 @@ void texpatch_note_draw(int id) {
     }
     if (id < 0 || id >= g_nrefs) return;
     int r = g_refs[id].role;
-    if (r == R_TITLE_LOGO || r == R_FILE_FRAME) g_screen_seen[r == R_FILE_FRAME] = plat_now_ns();
+    if (r == R_TITLE_LOGO || r == R_FILE_FRAME || r == R_FILE_ENTRY) g_screen_seen[r != R_TITLE_LOGO] = plat_now_ns();
+    if (r == R_FILE_BUTTON) g_screen_seen[2] = plat_now_ns();
 }
 int texpatch_title_screen(void) {
     uint64_t now = plat_now_ns(), recent = 300000000ull;  // (the render thread is a frame or two behind)
+    if (game_other()) {  // EoW: not with a level loaded (the story's title card shows the same logo)
+        extern int warp_other_in_play(void);  // runtime/hle/warp_other.c
+        if (warp_other_in_play()) return 0;
+        if (now - g_screen_seen[1] < recent) return now - g_screen_seen[2] < recent ? 3 : 2;  // (3: a file picked)
+    }
     if (now - g_screen_seen[1] < recent) return 2;
     if (now - g_screen_seen[0] < recent) return 1;
     return 0;
@@ -1398,7 +1443,7 @@ void texpatch_apply(int id, uint32_t layer, uint32_t lv, uint8_t *blocks, uint32
     }
     if (r->role == R_SKIN) { skin_apply(id, lv, blocks, w, h, row, false, !strncmp(r->name, "MI_mouth_alb", 12), NULL); return; }
     if (lv || r->w != w || r->h != h) return;
-    if (r->role == R_HEART || r->role == R_TITLE_LOGO || r->role == R_FILE_FRAME) return;
+    if (r->role == R_HEART || r->role >= R_TITLE_LOGO) return;
     if (r->role == R_HERO) {  // fully transparent (BC5 blocks of zeros)
         if (hide_hero()) for (uint32_t y = 0; y < (h + 3) / 4; y++) memset(blocks + y * row, 0, (w + 3) / 4 * 16);
         return;

@@ -14,7 +14,8 @@
 //               is on them (their icons: the live save's items word and X / Y slots)
 //   title       (not in play: the opening, the title, the file select) a tap anywhere: skips the opening, presses L + R
 //               on the title, on the file select puts the cursor on the file tapped (file_select_jump) and confirms,
-//               then confirms its "load this file?"; the stick, A and B are there too
+//               then confirms its "load this file?"; the stick, A and B are there too. EoW: its title (a tap: A) and its
+//               file list (a tap on a file: the cursor stepped there, then A), seen from what they draw (texpatch.c)
 //   items page  (Plus) the stick, A, B "back", X / Y "equip", L / R, Plus / Minus; a tap on an item moves the game's
 //               cursor straight there (one d-pad press, its move sent to that cell: inventory_items_jump)
 //   map pages   (Minus, a dungeon's map) the stick, A, B "back", L / R, Plus / Minus
@@ -38,6 +39,7 @@
 
 #include "imgui.h"
 #include "../plastic.h"
+#include "../i18n.h"
 #include "../../game_addresses.h"
 
 extern "C" {
@@ -53,6 +55,7 @@ bool map_page_shown(void);           // runtime/ui/pause_pages.mm
 bool dgnmap_shown(void);
 bool pause_menu_shown(void);         // runtime/ui/pause_pages.mm
 int texpatch_title_screen(void);     // runtime/nvn/texpatch.c
+int texpatch_eow_files(float *ys, int max, float *cursor_y);
 const char *texpatch_eow_slot_icon(int slot);
 int texpatch_ui_rgba_list(const char *const *names, int n, uint8_t **out, int *w, int *h);
 extern int g_start_screen;           // runtime/hle/warp.c
@@ -350,8 +353,35 @@ static int title_screen(void) {
     return s;
 }
 
+// EoW's file list: the file tapped (its place in the list from where the files and the cursor are drawn), reached
+// with the d-pad one press a step, then A. Nothing when the tap isn't on a file or the cursor isn't seen.
+static void eow_file_tap(float x, float y) {
+    float u, v, ys[16], cy;
+    page_at(x, y, &u, &v);
+    float lx = u * 1080, ly = (0.5f - v) * 1080;  // (layout units: the page is 1080 high, y up, 0 in the middle)
+    int n = texpatch_eow_files(ys, 16, &cy), want = -1, cur = -1;
+    if (fabsf(lx) > 760) return;  // (the files: 1500 wide)
+    for (int i = 0; i < n; i++) {
+        if (fabsf(ys[i] - ly) < 100) want = i;  // (each 200 high)
+        if (!isnan(cy) && fabsf(ys[i] - cy) < 111 && (cur < 0 || fabsf(ys[i] - cy) < fabsf(ys[cur] - cy))) cur = i;
+    }
+    static int nlog;
+    if (nlog++ < 16) LOG("[touch] EoW file tap at (%.0f, %.0f): %d files, cursor %.0f (file %d), file %d\n", lx, ly, n, cy, cur, want);
+    if (want < 0 || cur < 0) return;
+    seq_start();
+    for (int k = cur; k != want && g_seq_n < SEQ_MAX - 1; k += want > cur ? 1 : -1)
+        seq_add(BIT(want > cur ? BTN_DOWN : BTN_UP), 0.10f, 0.12f);
+    seq_add(BIT(BTN_A), 0.10f, 0.10f);
+    g_file_picked = true;
+}
+
 static void title_tap(float x, float y) {
     int s = title_screen();
+    if (eow()) {  // (the title: A; the file list: the file tapped)
+        if (s == 2 && !g_file_picked) eow_file_tap(x, y);
+        else if (s == 1) seq_start(), seq_add(BIT(BTN_A), 0.10f, 0.05f);
+        return;
+    }
     if (s == 1) {  // the title: L + R
         seq_start();
         seq_add(BIT(BTN_L) | BIT(BTN_R), 0.12f, 0.10f);
@@ -552,7 +582,7 @@ static bool handle(const SDL_Event *e, bool *toggle_menu) {
     if (menu_input_captured() || !touch_visible()) { release_all(); return false; }  // (the menu takes touches)
     if (e->type == SDL_EVENT_FINGER_DOWN) {
         int c = hit(x, y);
-        if (c < 0 && eow() && in_game()) {  // (EoW: the camera)
+        if (c < 0 && eow() && in_game() && g_ctx.load() != X_TITLE) {  // (EoW: the camera)
             if (slot < 0) for (int i = 0; i < MAX_FINGERS && slot < 0; i++) if (g_fingers[i].ctl < 0) slot = i;
             if (slot >= 0) g_fingers[slot].id = e->tfinger.fingerID, g_fingers[slot].ctl = C_PAN, g_pan_x = x, g_pan_y = y;
             return true;
@@ -618,7 +648,12 @@ extern "C" void touch_rstick(int32_t *rx, int32_t *ry) { *rx = g_editing ? 0 : g
 
 // ---- what the game shows, what Link has
 static int context(void) {
-    if (eow()) return X_EOW;
+    if (eow()) {  // (its title and file list, as LA's: a tap does their work)
+        int s = in_game() ? title_screen() : 0;
+        static int last = -1;
+        if (s != last) LOG("[touch] EoW screen %d (1 title, 2 file list, 3 a file picked)\n", s), last = s;
+        return s == 1 || s == 2 ? X_TITLE : X_EOW;
+    }
     if (!game_in_play()) return X_TITLE;
     if (inventory_items_cursor() >= 0) return X_ITEMS;
     // (the Map and System pages, and the turn between pages: the menu's buttons - L / R turn pages, their letters)
@@ -661,8 +696,8 @@ static const char *icon_of(int ctx, int i) {
 }
 
 static const char *hint(int ctx, int i) {
-    if (ctx == X_ITEMS) return i == C_X || i == C_Y ? "Equip" : i == C_B ? "Back" : NULL;
-    if (ctx == X_MAP) return i == C_B ? "Back" : NULL;
+    if (ctx == X_ITEMS) return i == C_X || i == C_Y ? L("Equip") : i == C_B ? L("Back") : NULL;
+    if (ctx == X_MAP) return i == C_B ? L("Back") : NULL;
     return NULL;
 }
 
@@ -1050,13 +1085,20 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
     }
     int ts = ctx == X_TITLE && !g_editing ? title_screen() : 0;
     if (ts == 1 || (ts == 2 && !g_file_picked)) {  // what a tap does (past the file select: the game's own)
-        const char *t = ts == 2 ? "Tap a file to play" : "Tap to start";
-        // (the title screen: on its "Press L + R")
-        float ty = ts == 2 ? h - 40 * tt : h * 0.735f;
+        const char *t = ts == 2 ? L("Tap a file to play") : L("Tap to start");
+        // (the title screen: on its "Press L + R"; EoW's "Press any button", 362 units under the page's middle)
+        float ph = fminf(h, w * 9.0f / 16.0f);
+        float ty = ts == 2 ? h - 40 * tt : eow() ? h * 0.5f + ph * (362.0f / 1080) : h * 0.735f;
         // the menus' own framed panel, solid (over the title's "Press L + R": a tap does that here), the words fading gently
         float fade = 0.72f + 0.28f * (0.5f + 0.5f * sinf((float)ImGui::GetTime() * 6.2831853f / 1.8f));
         const PlasticTheme &pt = plastic_theme();
-        ImVec2 ts_sz = menu_font->CalcTextSizeA(40 * tt, 1e9f, 0, t);
+        float tfs = 40 * tt;  // (the words' size: smaller when a language's words won't fit across the screen)
+        ImVec2 ts_sz = menu_font->CalcTextSizeA(tfs, 1e9f, 0, t);
+        float tmax = w - 2 * (40 + 16) * tt;
+        if (ts_sz.x > tmax && tmax > 0) {
+            tfs *= tmax / ts_sz.x;
+            ts_sz = menu_font->CalcTextSizeA(tfs, 1e9f, 0, t);
+        }
         float bx = fmaxf(ts_sz.x * 0.5f + 40 * tt, ts == 1 ? h * 0.175f : 0.0f), by = fmaxf(ts_sz.y * 0.5f + 16 * tt, ts == 1 ? h * 0.062f : 0.0f);
         if (ty + by > h - 8 * tt) ty = h - 8 * tt - by;
         ImVec2 b0(w * 0.5f - bx, ty - by), b1(w * 0.5f + bx, ty + by);
@@ -1066,7 +1108,7 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
         plastic_add(dl, b0, b1, 26 * k, p1, PK_SLAB, 14 * k, 0.3f, p2, 0, pt.mottle * tt);
         plastic_add(dl, ImVec2(b0.x + in, b0.y + in), ImVec2(b1.x - in, b1.y - in), 20 * k, pt.frame, PK_RING, 7 * k, 1.0f, pt.frame_inner, fw);
         g_title_box = true;
-        label_text(dl, menu_font, 40 * tt, ImVec2(w * 0.5f, ty), t, col(255, 255, 255, fade), true);
+        label_text(dl, menu_font, tfs, ImVec2(w * 0.5f, ty), t, col(255, 255, 255, fade), true);
     }
     if ((want & 1) && (g_editing || !hidden(C_STICK))) {
         const Control &s = g_ctl[C_STICK];

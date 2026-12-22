@@ -758,6 +758,10 @@
 {"Holding 30 fps", "Держит 30 fps"},
 {"Game", "Игра"},
 {"Render", "Рендер"},
+// runtime/ui/mobile/touch_controls.mm
+{"Equip", "Экипировать"},
+{"Tap a file to play", "Нажмите на сохранение, чтобы играть"},
+{"Tap to start", "Нажмите, чтобы начать"},
 // runtime/ui/option_rows.mm
 {"Needs %s set to %s.", "Нужно «%s»: «%s»."},
 {"Needs %s.", "Нужно «%s»."},
