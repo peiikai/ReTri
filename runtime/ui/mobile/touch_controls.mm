@@ -346,14 +346,17 @@ static int file_at(float x, float y) {
 static bool g_file_picked;
 static double g_file_picked_at;  // (EoW: when its A went; still on the file list well after, the A didn't take)
 extern "C" void file_select_jump(int file);  // runtime/ui/pause_pages.mm
-// EoW's file list: the d-pad steps still to go to the tapped file, each checked (the cursor or the list moved, and
-// settled) before the next; at 0 the A
+// EoW's file list: a tap steers the game's cursor to the height tapped, one d-pad press at a time, each checked (the
+// cursor or the list moved, and settled) before the next, and A once the cursor is on it. The cursor's place is the
+// file's own; the files' windows only tell where the list is (a filled file's window reports a place ~110 under its
+// middle, an empty one's its middle: RP5 / RP6, 2026-12-22).
 static bool g_eow_stepping, g_eow_waiting, g_eow_pressing;
-static int g_eow_steps;
+static int g_eow_dir, g_eow_presses;  // (the last press's way: 1 down, -1 up; presses so far)
 static uint64_t g_eow_bits;
 static double g_eow_until, g_eow_deadline;
 static float g_eow_cy0, g_eow_top0, g_eow_cy_last, g_eow_top_last;
-static float g_eow_target, g_eow_target_top;  // (the tapped file's height, and the top file's then: where it is now)
+static float g_eow_target, g_eow_target_top;  // (the height tapped, and the top file's then: where it is now)
+#define EOW_ON_FILE 130.0f  // (the cursor this near the height: on that file; files ~275 apart)
 
 // What the game shows before play, from what it draws: 1 the title, 2 the file select, 0 else (a movie, loading)
 static int title_screen(void) {
@@ -363,30 +366,31 @@ static int title_screen(void) {
     return s;
 }
 
-// EoW's file list: the file tapped (its place in the list from where the files and the cursor are drawn), reached
-// with the d-pad one press a step, then A. Nothing when the tap isn't on a file or the cursor isn't seen.
+// EoW's file list: a tap on it (across the files, between the top one's and the bottom one's places, with room for
+// a file's height) starts the steering. Nothing when the cursor or the files aren't seen.
 static void eow_file_tap(float x, float y) {
     float u, v, ys[16], cy;
     page_at(x, y, &u, &v);
     float lx = u * 1080, ly = (0.5f - v) * 1080;  // (layout units: the page is 1080 high, y up, 0 in the middle)
-    int n = texpatch_eow_files(ys, 16, &cy), want = -1, cur = -1;
-    if (fabsf(lx) > 760) return;  // (the files: 1500 wide)
-    for (int i = 0; i < n; i++) {
-        if (fabsf(ys[i] - ly) < 100) want = i;  // (each 200 high)
-        if (!isnan(cy) && fabsf(ys[i] - cy) < 111 && (cur < 0 || fabsf(ys[i] - cy) < fabsf(ys[cur] - cy))) cur = i;
-    }
+    int n = texpatch_eow_files(ys, 16, &cy);
+    bool on = fabsf(lx) <= 760 && n > 0 && !isnan(cy) && ly <= fmaxf(ys[0], cy) + 200 && ly >= fminf(ys[n - 1], cy) - 200;
     static int nlog;
     if (nlog++ < 16) {
         char at[96] = "";
         for (int i = 0; i < n && i < 8; i++) snprintf(at + strlen(at), sizeof at - strlen(at), " %.0f", ys[i]);
-        LOG("[touch] EoW file tap at (%.0f, %.0f): %d files (at%s), cursor %.0f (file %d), file %d\n", lx, ly, n, at, cy, cur, want);
+        LOG("[touch] EoW file tap at (%.0f, %.0f): %d files (at%s), cursor %.0f: %s\n", lx, ly, n, at, cy, on ? "steering" : "not on the list");
     }
-    if (want < 0 || cur < 0) return;
-    seq_start();  // (nav_tick: one press a step, the next once the game has moved, then A)
-    g_eow_stepping = true, g_eow_waiting = g_eow_pressing = false, g_eow_steps = want - cur, g_eow_until = 0;
+    if (!on) return;
+    seq_start();  // (nav_tick: eow_file_step)
+    g_eow_stepping = true, g_eow_waiting = g_eow_pressing = false, g_eow_dir = 0, g_eow_presses = 0, g_eow_until = 0;
     g_eow_deadline = now_s() + 0.7, g_eow_cy_last = g_eow_top_last = NAN;
-    g_eow_target = ys[want], g_eow_target_top = ys[0];
+    g_eow_target = ly, g_eow_target_top = ys[0];
     g_file_picked = true, g_file_picked_at = now_s();
+}
+
+static void eow_file_stop(const char *why, float cy, float want_y) {
+    LOG("[touch] EoW file tap: %s (cursor %.0f, wanted %.0f, %d presses): stopped\n", why, cy, want_y, g_eow_presses);
+    g_eow_stepping = false, g_file_picked = false;
 }
 
 // (each frame, from nav_tick) the presses for a tapped EoW file: the d-pad bits to hold now
@@ -405,27 +409,28 @@ static uint64_t eow_file_step(double t) {
         return 0;
     }
     if (t < g_eow_until) return 0;
-    if (t > g_eow_deadline) {  // (the game didn't take a press, or the cursor wasn't seen: no A on the wrong file)
-        LOG("[touch] EoW file tap: stopped, %d steps left (cursor %.0f, %d files)\n", g_eow_steps, cy, n);
-        g_eow_stepping = false, g_file_picked = false;
+    float want_y = g_eow_target + (isnan(top) || isnan(g_eow_target_top) ? 0 : top - g_eow_target_top);  // (scrolled)
+    if (t > g_eow_deadline) {  // (the game didn't take a press - the list's end - or the cursor wasn't seen)
+        eow_file_stop("no move", cy, want_y);
         return 0;
     }
     if (!settled) return 0;
     if (g_eow_waiting) {  // (the last press: the cursor moved a file's height, or the list scrolled under it)
-        bool moved = fabsf(cy - g_eow_cy0) > 150, scrolled = !isnan(top) && fabsf(top - g_eow_top0) > 150;
+        bool moved = fabsf(cy - g_eow_cy0) > 150, scrolled = !isnan(top) && !isnan(g_eow_top0) && fabsf(top - g_eow_top0) > 150;
         if (!moved && !scrolled) return 0;
-        g_eow_waiting = false, g_eow_steps += g_eow_steps > 0 ? -1 : 1;
+        g_eow_waiting = false;
     }
-    if (!g_eow_steps) {  // (the A only with the cursor on the tapped file: where it is now, the list scrolled or not)
-        float want_y = g_eow_target + (isnan(top) ? 0 : top - g_eow_target_top);
-        if (fabsf(cy - want_y) > 100) {
-            LOG("[touch] EoW file tap: the cursor (%.0f) isn't on the tapped file (%.0f): stopped\n", cy, want_y);
-            g_eow_stepping = false, g_file_picked = false;
+    if (fabsf(cy - want_y) <= EOW_ON_FILE) g_eow_bits = BIT(BTN_A);  // (on the file tapped)
+    else {
+        int dir = want_y < cy ? 1 : -1;  // (y up: lower is down)
+        if ((g_eow_dir && dir != g_eow_dir) || g_eow_presses >= 15) {  // (past it - a gap, or the list wrapped round)
+            eow_file_stop("passed it", cy, want_y);
             return 0;
         }
+        g_eow_dir = dir, g_eow_presses++;
+        g_eow_bits = dir > 0 ? BIT(BTN_DOWN) : BIT(BTN_UP);
+        g_eow_waiting = true, g_eow_cy0 = cy, g_eow_top0 = top;
     }
-    g_eow_bits = g_eow_steps > 0 ? BIT(BTN_DOWN) : g_eow_steps < 0 ? BIT(BTN_UP) : BIT(BTN_A);
-    if (g_eow_steps) g_eow_waiting = true, g_eow_cy0 = cy, g_eow_top0 = top;
     g_eow_deadline = t + 0.8;
     g_eow_pressing = true, g_eow_until = t + 0.10;
     return g_eow_bits;
