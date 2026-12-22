@@ -344,12 +344,21 @@ static int file_at(float x, float y) {
 }
 // The file select's "load this file?" is up: a file was tapped and the file select is still shown
 static bool g_file_picked;
+static double g_file_picked_at;  // (EoW: when its A went; still on the file list well after, the A didn't take)
 extern "C" void file_select_jump(int file);  // runtime/ui/pause_pages.mm
+// EoW's file list: the d-pad steps still to go to the tapped file, each checked (the cursor or the list moved, and
+// settled) before the next; at 0 the A
+static bool g_eow_stepping, g_eow_waiting, g_eow_pressing;
+static int g_eow_steps;
+static uint64_t g_eow_bits;
+static double g_eow_until, g_eow_deadline;
+static float g_eow_cy0, g_eow_top0, g_eow_cy_last, g_eow_top_last;
 
 // What the game shows before play, from what it draws: 1 the title, 2 the file select, 0 else (a movie, loading)
 static int title_screen(void) {
     int s = texpatch_title_screen();
-    if (s != 2) g_file_picked = false;
+    if (s != 2) g_file_picked = false, g_eow_stepping = false;
+    else if (eow() && g_file_picked && !g_eow_stepping && now_s() - g_file_picked_at > 1.5) g_file_picked = false;
     return s;
 }
 
@@ -368,18 +377,51 @@ static void eow_file_tap(float x, float y) {
     static int nlog;
     if (nlog++ < 16) LOG("[touch] EoW file tap at (%.0f, %.0f): %d files, cursor %.0f (file %d), file %d\n", lx, ly, n, cy, cur, want);
     if (want < 0 || cur < 0) return;
-    seq_start();
-    for (int k = cur; k != want && g_seq_n < SEQ_MAX - 1; k += want > cur ? 1 : -1)
-        seq_add(BIT(want > cur ? BTN_DOWN : BTN_UP), 0.10f, 0.12f);
-    seq_add(BIT(BTN_A), 0.10f, 0.10f);
-    g_file_picked = true;
+    seq_start();  // (nav_tick: one press a step, the next once the game has moved, then A)
+    g_eow_stepping = true, g_eow_waiting = g_eow_pressing = false, g_eow_steps = want - cur, g_eow_until = 0;
+    g_eow_deadline = now_s() + 0.7, g_eow_cy_last = g_eow_top_last = NAN;
+    g_file_picked = true, g_file_picked_at = now_s();
+}
+
+// (each frame, from nav_tick) the presses for a tapped EoW file: the d-pad bits to hold now
+static uint64_t eow_file_step(double t) {
+    if (!g_eow_stepping) return 0;
+    float ys[16], cy;
+    int n = texpatch_eow_files(ys, 16, &cy);
+    float top = n > 0 ? ys[0] : NAN;
+    // (settled: where the cursor and the list are drawn hasn't changed since the frame before)
+    bool settled = !isnan(cy) && fabsf(cy - g_eow_cy_last) < 4 && (isnan(top) || fabsf(top - g_eow_top_last) < 4);
+    g_eow_cy_last = cy, g_eow_top_last = top;
+    if (g_eow_pressing) {
+        if (t < g_eow_until) return g_eow_bits;
+        g_eow_pressing = false, g_eow_until = t + 0.06;  // (let go between presses: the game moves on each new press)
+        if (g_eow_bits == BIT(BTN_A)) g_eow_stepping = false, g_file_picked_at = t;
+        return 0;
+    }
+    if (t < g_eow_until) return 0;
+    if (t > g_eow_deadline) {  // (the game didn't take a press, or the cursor wasn't seen: no A on the wrong file)
+        LOG("[touch] EoW file tap: stopped, %d steps left (cursor %.0f, %d files)\n", g_eow_steps, cy, n);
+        g_eow_stepping = false, g_file_picked = false;
+        return 0;
+    }
+    if (!settled) return 0;
+    if (g_eow_waiting) {  // (the last press: the cursor moved a file's height, or the list scrolled under it)
+        bool moved = fabsf(cy - g_eow_cy0) > 150, scrolled = !isnan(top) && fabsf(top - g_eow_top0) > 150;
+        if (!moved && !scrolled) return 0;
+        g_eow_waiting = false, g_eow_steps += g_eow_steps > 0 ? -1 : 1;
+    }
+    g_eow_bits = g_eow_steps > 0 ? BIT(BTN_DOWN) : g_eow_steps < 0 ? BIT(BTN_UP) : BIT(BTN_A);
+    if (g_eow_steps) g_eow_waiting = true, g_eow_cy0 = cy, g_eow_top0 = top;
+    g_eow_deadline = t + 0.8;
+    g_eow_pressing = true, g_eow_until = t + 0.10;
+    return g_eow_bits;
 }
 
 static void title_tap(float x, float y) {
     int s = title_screen();
     if (eow()) {  // (the title: A; the file list: the file tapped)
         if (s == 2 && !g_file_picked) eow_file_tap(x, y);
-        else if (s == 1) seq_start(), seq_add(BIT(BTN_A), 0.10f, 0.05f);
+        else if (s == 1) g_eow_stepping = false, seq_start(), seq_add(BIT(BTN_A), 0.10f, 0.05f);
         return;
     }
     if (s == 1) {  // the title: L + R
@@ -416,6 +458,7 @@ static void nav_tick(void) {
         }
         if (g_seq_pressing && g_seq_i < g_seq_n) nav |= g_seq[g_seq_i].bits;
     }
+    if (eow()) nav |= eow_file_step(t);
     int want = g_item_target.load(), cur = want >= 0 ? inventory_items_cursor() : -1;
     if (want >= 0 && (cur < 0 || cur == want)) g_item_target = -1, phase_bits = 0;
     else if (want >= 0) {
@@ -597,7 +640,7 @@ static bool handle(const SDL_Event *e, bool *toggle_menu) {
         if (slot < 0) return true;
         g_fingers[slot].id = e->tfinger.fingerID, g_fingers[slot].ctl = c;
         if (c > C_STICK) g_held_until[c] = now_s() + 0.08;
-        if (g_ctx.load() == X_TITLE && c == C_B) g_file_picked = false;  // (B backs out of "load this file?")
+        if (g_ctx.load() == X_TITLE && c == C_B) g_file_picked = false, g_eow_stepping = false;  // (B backs out of "load this file?")
         if (c == C_STICK) stick_down(x, y);
         else if (c == C_DPAD) dpad_to(x, y);
         else if (c == C_MENU) {

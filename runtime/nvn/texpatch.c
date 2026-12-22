@@ -48,7 +48,7 @@
 
 enum { K_BC5, K_BC3, K_ASTC4, K_RGBA8, K_BC1, K_BC7, K_OTHER /* identified only */ };
 enum { R_A = 1, R_B, R_X, R_Y, R_L, R_R, R_ZL, R_ZR, R_PLUS, R_MINUS, R_HERO, R_SHEET, R_TUNIC, R_TUNIC_RED, R_TUNIC_BLUE,
-       R_HEART, R_SKIN, R_TITLE_LOGO, R_FILE_FRAME, R_FILE_ENTRY, R_FILE_CURSOR, R_FILE_BUTTON };
+       R_HEART, R_SKIN, R_TITLE_LOGO, R_FILE_FRAME, R_FILE_ENTRY, R_FILE_CURSOR, R_COM_CURSOR, R_FILE_BUTTON };
 enum { STYLE_NINTENDO, STYLE_XBOX, STYLE_PS };
 // labels: R_A..R_MINUS = the button that role is on by default; or these
 enum { L_LS = 32, L_RS, L_DUP, L_DDOWN, L_DLEFT, L_DRIGHT, L_OTHER };
@@ -100,7 +100,7 @@ static int role_of(const char *name) {
             // cursor, and the buttons under the picked file (FileSelect: Start, Copy, Delete; L_Btn_Com)
             {"Title_00^", R_TITLE_LOGO}, {"TitleWW_", R_TITLE_LOGO}, {"TitleKO_", R_TITLE_LOGO},
             {"TitleSC_", R_TITLE_LOGO}, {"TitleTC_", R_TITLE_LOGO}, {"FileOperateWin_00^", R_FILE_ENTRY},
-            {"FileOperateCursor_0", R_FILE_CURSOR}, {"ComCursor_0", R_FILE_CURSOR}, {"ListButton_0", R_FILE_BUTTON},
+            {"FileOperateCursor_0", R_FILE_CURSOR}, {"ComCursor_0", R_COM_CURSOR}, {"ListButton_0", R_FILE_BUTTON},
         };
         for (unsigned i = 0; i < sizeof e / sizeof *e; i++)
             if (!strncmp(name, e[i].prefix, strlen(e[i].prefix))) return e[i].role;
@@ -134,7 +134,11 @@ static void add_ref(int role, int kind, int srgb, uint32_t w, uint32_t h, uint32
                     const char *name, uint32_t bhl) {
     for (int i = 0; i < g_nrefs; i++)  // (the archives share copies of the same textures)
         if (g_refs[i].w == w && g_refs[i].h == h && g_refs[i].size == size && !memcmp(g_refs[i].data, data, size)) return;
-    if (g_nrefs == (int)(sizeof g_refs / sizeof *g_refs)) return;
+    if (g_nrefs == (int)(sizeof g_refs / sizeof *g_refs)) {
+        static int nlog;
+        if (nlog++ < 4) LOG("[texpatch] the known textures' table is full: %s left out\n", name);
+        return;
+    }
     Ref *r = &g_refs[g_nrefs++];
     *r = (Ref){(uint8_t)role, (uint8_t)kind, (uint8_t)srgb, (uint8_t)bhl, (uint16_t)w, (uint16_t)h, (uint16_t)levels, size,
                malloc(size), ""};
@@ -298,29 +302,37 @@ static bool g_tunic_layout_ok;
 
 static _Atomic uint64_t g_screen_seen[3];  // when the title's logo / the file select's frame / (EoW) a button was last drawn
 // EoW's file list: where its files and its cursor were drawn lately (layout units: 1920 x 1080, y up, origin in the middle)
-typedef struct { float x, y; uint64_t at; } Spot;
+typedef struct { float x, y; bool com; uint64_t at; } Spot;
 #define SPOTS 32
 static Spot g_file_at[SPOTS], g_cursor_at[SPOTS];
 static _Atomic unsigned g_file_next, g_cursor_next;
 
 int texpatch_eow_files(float *ys, int max, float *cursor_y) {
-    uint64_t now = plat_now_ns(), recent = 80000000ull;  // (a few frames: the newest place of each)
+    uint64_t now = plat_now_ns(), recent = 150000000ull;  // (the last frame drawn: a hitch or a slow phone too)
+    Spot f[SPOTS];
+    memcpy(f, g_file_at, sizeof f);
+    // only the newest frame's: its draws come together, the frame before at least a frame's time earlier (while the
+    // list moves, older places would count one file twice)
+    uint64_t newest = 0;
+    for (int k = 0; k < SPOTS; k++) if (now - f[k].at <= recent && f[k].at > newest) newest = f[k].at;
     int n = 0;
-    for (int k = 0; k < SPOTS; k++) {
-        Spot s = g_file_at[k];
-        if (now - s.at > recent) continue;
+    for (int k = 0; k < SPOTS && newest; k++) {
+        if (newest - f[k].at > 4000000ull) continue;  // (4 ms: within one frame's draws)
         bool dup = false;
-        for (int i = 0; i < n && !dup; i++) dup = fabsf(ys[i] - s.y) < 40;
-        if (!dup && n < max) ys[n++] = s.y;
+        for (int i = 0; i < n && !dup; i++) dup = fabsf(ys[i] - f[k].y) < 40;
+        if (!dup && n < max) ys[n++] = f[k].y;
     }
     for (int i = 1; i < n; i++)  // (top first)
         for (int j = i; j > 0 && ys[j] > ys[j - 1]; j--) { float t = ys[j]; ys[j] = ys[j - 1], ys[j - 1] = t; }
+    // the cursor: the newest in the middle, the file list's own (FileOperateCursor) before the common one
     uint64_t best = 0;
+    bool best_com = true;
     *cursor_y = NAN;
     for (int k = 0; k < SPOTS; k++) {
         Spot s = g_cursor_at[k];
-        if (now - s.at > recent || s.at <= best || fabsf(s.x) > 300) continue;  // (the list's: in the middle)
-        best = s.at, *cursor_y = s.y;
+        if (now - s.at > recent || fabsf(s.x) > 300) continue;  // (the list's: in the middle)
+        if (s.com ? !(best_com && s.at > best) : !(best_com || s.at > best)) continue;  // (none yet counts as common)
+        best = s.at, best_com = s.com, *cursor_y = s.y;
     }
     return n;
 }
@@ -465,10 +477,14 @@ void texpatch_note_draw_at(int id, const float *ui, uint64_t size) {
         g_icon_at[id - TEXPATCH_EOW_ICON_BASE][1] = ok ? ui[23] : NAN;
     }
     int r = id >= 0 && id < g_nrefs ? g_refs[id].role : 0, k = r == R_Y ? 0 : r == R_X ? 1 : r == R_A ? 2 : -1;
-    if ((r == R_FILE_ENTRY || r == R_FILE_CURSOR) && ui && size >= 24 * 4) {  // (EoW's file list: where each is)
+    if ((r == R_FILE_ENTRY || r == R_FILE_CURSOR || r == R_COM_CURSOR) && ui && size >= 24 * 4) {  // (EoW's file list)
         Spot *ring = r == R_FILE_ENTRY ? g_file_at : g_cursor_at;
         unsigned j = atomic_fetch_add(r == R_FILE_ENTRY ? &g_file_next : &g_cursor_next, 1) % SPOTS;
-        ring[j].x = ui[19], ring[j].y = ui[23], ring[j].at = plat_now_ns();
+        ring[j].at = 0;  // (a reader meanwhile skips it)
+        atomic_thread_fence(memory_order_release);
+        ring[j].x = ui[19], ring[j].y = ui[23], ring[j].com = r == R_COM_CURSOR;
+        atomic_thread_fence(memory_order_release);
+        ring[j].at = plat_now_ns();
     }
     if (k >= 0 && ui && size >= 24 * 4) {  // (the HUD's buttons' letters: which is which in Swordfighter Form)
         unsigned j = atomic_fetch_add(&g_letter_next[k], 1) % 8;
