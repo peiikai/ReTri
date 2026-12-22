@@ -353,6 +353,7 @@ static int g_eow_steps;
 static uint64_t g_eow_bits;
 static double g_eow_until, g_eow_deadline;
 static float g_eow_cy0, g_eow_top0, g_eow_cy_last, g_eow_top_last;
+static float g_eow_target, g_eow_target_top;  // (the tapped file's height, and the top file's then: where it is now)
 
 // What the game shows before play, from what it draws: 1 the title, 2 the file select, 0 else (a movie, loading)
 static int title_screen(void) {
@@ -384,6 +385,7 @@ static void eow_file_tap(float x, float y) {
     seq_start();  // (nav_tick: one press a step, the next once the game has moved, then A)
     g_eow_stepping = true, g_eow_waiting = g_eow_pressing = false, g_eow_steps = want - cur, g_eow_until = 0;
     g_eow_deadline = now_s() + 0.7, g_eow_cy_last = g_eow_top_last = NAN;
+    g_eow_target = ys[want], g_eow_target_top = ys[0];
     g_file_picked = true, g_file_picked_at = now_s();
 }
 
@@ -413,6 +415,14 @@ static uint64_t eow_file_step(double t) {
         bool moved = fabsf(cy - g_eow_cy0) > 150, scrolled = !isnan(top) && fabsf(top - g_eow_top0) > 150;
         if (!moved && !scrolled) return 0;
         g_eow_waiting = false, g_eow_steps += g_eow_steps > 0 ? -1 : 1;
+    }
+    if (!g_eow_steps) {  // (the A only with the cursor on the tapped file: where it is now, the list scrolled or not)
+        float want_y = g_eow_target + (isnan(top) ? 0 : top - g_eow_target_top);
+        if (fabsf(cy - want_y) > 100) {
+            LOG("[touch] EoW file tap: the cursor (%.0f) isn't on the tapped file (%.0f): stopped\n", cy, want_y);
+            g_eow_stepping = false, g_file_picked = false;
+            return 0;
+        }
     }
     g_eow_bits = g_eow_steps > 0 ? BIT(BTN_DOWN) : g_eow_steps < 0 ? BIT(BTN_UP) : BIT(BTN_A);
     if (g_eow_steps) g_eow_waiting = true, g_eow_cy0 = cy, g_eow_top0 = top;
