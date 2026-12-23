@@ -129,6 +129,8 @@ None of these need game files unless they say so. CI runs most of them on every 
   `tools/test_update_e2e.sh` (download, check, swap and restart against a local web server),
   `tools/test_update_tags.cpp` (tags, labels, the update dialog's changelog) and `python3 tools/test_update_paths.py`
   (what each shipped build offers).
+- The 3D cameras (which uniform blocks get one for each eye): `clang -O1 -Iruntime tools/test_stereo.c -lm -o
+  build/test-stereo && build/test-stereo`.
 - Linux soft page write tracking: `clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking &&
   build/test-soft-tracking` (needs 4K pages: Linux, or macOS with `-arch x86_64`).
 - Windows: `python tools/test_windows_processes.py` (helper processes and crash exit codes).

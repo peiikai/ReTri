@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Crash reports (macOS, Windows x64, Linux x64): release and nightly builds can send a report when the game crashes,
   only if you say yes. You're asked once on the start screen; Settings > Interface > Crash reporting changes it.
   A report leaves out your environment variables.
+- Stereoscopic 3D (Windows and Linux): Settings > Video > 3D draws the game from two cameras, one for each eye. Side by
+  side, Over-under, or LeiaSR for Acer SpatialLabs and Samsung Odyssey 3D screens, with Auto convergence, depth and Swap
+  eyes. Off by default.
 
 ### Changed
 - After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").
