@@ -131,6 +131,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
           build/test-soft-tracking
+      - name: 3D cameras (which uniform blocks get one for each eye)
+        run: |
+          clang -O1 -Iruntime tools/test_stereo.c -lm -o build/test-stereo
+          build/test-stereo
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: AppImage app menu entry (runtime/desktop_entry.c)
@@ -281,6 +285,10 @@ jobs:
         run: |
           clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking
           build/test-soft-tracking
+      - name: 3D cameras (which uniform blocks get one for each eye)
+        run: |
+          clang -O1 -Iruntime tools/test_stereo.c -lm -o build/test-stereo
+          build/test-stereo
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: AppImage app menu entry (runtime/desktop_entry.c)
@@ -383,6 +391,10 @@ jobs:
         run: python3 tools/test_cli.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: 3D cameras (which uniform blocks get one for each eye)
+        run: |
+          clang -O1 -Iruntime tools/test_stereo.c -lm -o build/test-stereo.exe
+          build/test-stereo
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (junctions, outside the data folder)
