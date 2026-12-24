@@ -137,6 +137,8 @@ None of these need game files unless they say so. CI runs most of them on every 
   build/test-soft-tracking` (needs 4K pages: Linux, or macOS with `-arch x86_64`).
 - Windows: `python tools/test_windows_processes.py` (helper processes and crash exit codes).
 - Shaders: `tools/test_translate.sh` and `tools/test_vk_pipelines.sh` ([docs/BUILD-windows.md](docs/BUILD-windows.md)).
+- Android drivers below Vulkan 1.3, without a GPU (build lines at their tops, they need the Vulkan headers):
+  `tools/test_vk_compat.c` checks which drivers the Android build accepts.
 
 ## The game code generator
 
