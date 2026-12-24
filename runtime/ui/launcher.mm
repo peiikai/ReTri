@@ -1225,6 +1225,9 @@ void menu_style_end(void);
 void menu_tabs_focus(bool first_tab);
 extern int g_tab_request_ext;
 extern "C" void menu_apply_window_requests(void *sdl_window);
+#ifdef __ANDROID__
+extern "C" void vk_android_start_ok(const char *why);  // runtime/nvn/vulkan/android_driver.c (the driver start check)
+#endif
 extern "C" void input_cursor_event(const SDL_Event *e);  // runtime/hle/input.c
 extern "C" bool input_cursor_hidden(void);
 extern "C" void input_pad_prepare(SDL_JoystickID id);  // runtime/hle/input.c: controller mapping fixes
@@ -3069,6 +3072,9 @@ extern "C" void launcher_run(const char *root) {
 #endif
             if (!launcher_pad_event(e)) ImGui_ImplSDL3_ProcessEvent(&e);
             if (e.type == SDL_EVENT_QUIT) {
+#ifdef __ANDROID__
+                vk_android_start_ok("quit");  // (a quit is no silent end: runtime/nvn/vulkan/android_driver.c)
+#endif
                 if (g_df != DF_MOVING) exit(0);
                 if (g_quit_after_move && SDL_GetTicks() - g_quit_after_move_at > 500) {
                     fprintf(stderr, "[launcher] second quit during the data folder move: quitting now, the next start "
