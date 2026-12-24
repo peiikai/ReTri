@@ -28,6 +28,7 @@
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>  // (android_import_ram_ok)
 #include "vk_compat.h"
+#include "vk_fixed_state.h"
 #include "vk_sync1.h"
 #endif
 
@@ -250,6 +251,20 @@ static void compat_aliases(void) {
     if (g_vk.api < VK_API_VERSION_1_3) {
         vkCmdBeginRendering = vkCmdBeginRenderingKHR;
         vkCmdEndRendering = vkCmdEndRenderingKHR;
+    }
+    if (g_vk.api < VK_API_VERSION_1_2) {
+        vkWaitSemaphores = vkWaitSemaphoresKHR;
+        vkGetSemaphoreCounterValue = vkGetSemaphoreCounterValueKHR;
+    }
+    if (!g_vk.eds) {  // (the pipelines have these states: exec.c PipeKey.fx)
+        vkCmdSetCullMode = fx_cull;
+        vkCmdSetFrontFace = fx_front;
+        vkCmdSetPrimitiveTopology = fx_topology;
+        vkCmdSetDepthCompareOp = fx_compare;
+        vkCmdSetStencilOp = fx_stencil_op;
+        vkCmdSetDepthTestEnable = vkCmdSetDepthWriteEnable = vkCmdSetStencilTestEnable = fx_enable;
+        vkCmdSetPrimitiveRestartEnable = vkCmdSetDepthBiasEnable = fx_enable;
+    } else if (g_vk.api < VK_API_VERSION_1_3) {
         vkCmdSetCullMode = vkCmdSetCullModeEXT;
         vkCmdSetFrontFace = vkCmdSetFrontFaceEXT;
         vkCmdSetPrimitiveTopology = vkCmdSetPrimitiveTopologyEXT;
@@ -260,10 +275,6 @@ static void compat_aliases(void) {
         vkCmdSetStencilOp = vkCmdSetStencilOpEXT;
         vkCmdSetPrimitiveRestartEnable = vkCmdSetPrimitiveRestartEnableEXT;
         vkCmdSetDepthBiasEnable = vkCmdSetDepthBiasEnableEXT;
-    }
-    if (g_vk.api < VK_API_VERSION_1_2) {
-        vkWaitSemaphores = vkWaitSemaphoresKHR;
-        vkGetSemaphoreCounterValue = vkGetSemaphoreCounterValueKHR;
     }
     if (!g_vk.sync2) {
         vkCmdPipelineBarrier2 = sync1_barrier;
@@ -750,7 +761,7 @@ static void create_device(void) {
     uint32_t n_ext = 0;
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     bool driver_props = true;  // (VkPhysicalDeviceDriverProperties can be queried)
-    g_vk.sync2 = g_vk.pipe_feedback = g_vk.format_list = true;
+    g_vk.sync2 = g_vk.eds = g_vk.pipe_feedback = g_vk.format_list = true;
 #ifdef __ANDROID__
     for (size_t i = 0; i < VK_COMPAT_EXT_N; i++)  // (there: device_api)
         if (g_vk.api < VK_COMPAT_EXT[i].core) ext[n_ext++] = VK_COMPAT_EXT[i].name;
@@ -762,6 +773,17 @@ static void create_device(void) {
         if (g_vk.sync2) ext[n_ext++] = VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME;
     }
     if (!g_vk.sync2) LOG("[vk] no synchronization2: Vulkan 1.0 barriers and submissions\n");
+    const char *ed = getenv("LARECOMP_VK_EDS");  // (=0, test: without it on any driver)
+    if (ed && !strcmp(ed, "0")) g_vk.eds = false;
+    else if (g_vk.api < VK_API_VERSION_1_3) {  // (both or neither)
+        g_vk.eds = has_ext(ep, ne, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) &&
+                   has_ext(ep, ne, VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
+        if (g_vk.eds) {
+            ext[n_ext++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME;
+            ext[n_ext++] = VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME;
+        }
+    }
+    if (!g_vk.eds) LOG("[vk] no extended dynamic state: depth, stencil and rasterizer state in each pipeline\n");
     if (g_vk.api < VK_API_VERSION_1_3) {  // (used when the driver has them, left out otherwise)
         g_vk.pipe_feedback = has_ext(ep, ne, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
         if (g_vk.pipe_feedback) ext[n_ext++] = VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME;
@@ -903,7 +925,8 @@ static void create_device(void) {
             bool can = eds_ext && have_eds.extendedDynamicState;
             eds_feature = can && (ef && *ef ? atoi(ef) != 0 : drv.driverID == VK_DRIVER_ID_MESA_RADV);
 #ifdef __ANDROID__
-            if (g_vk.api < VK_API_VERSION_1_3) eds_feature = false;  // (below 1.3 the extension and its feature are on anyway: c_eds)
+            // (below 1.3 the compat path enables the extension and its feature itself whenever it uses them: c_eds)
+            if (g_vk.api < VK_API_VERSION_1_3) eds_feature = false;
 #endif
             if (eds_feature || (ef && *ef))
                 LOG("[vk] extended dynamic state feature: %s (%s)\n", eds_feature ? "on" : can ? "off" : "not supported",
@@ -1059,15 +1082,17 @@ static void create_device(void) {
                                                      .dynamicRendering = VK_TRUE, .pNext = g_vk.demote ? (void *)&c_dem : f13.pNext};
     VkPhysicalDeviceSynchronization2Features c_s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
                                                      .synchronization2 = VK_TRUE, .pNext = &c_dr};
+    void *c_base = g_vk.sync2 ? (void *)&c_s2 : (void *)&c_dr;
     VkPhysicalDeviceExtendedDynamicStateFeaturesEXT c_eds = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT, .extendedDynamicState = VK_TRUE,
-        .pNext = g_vk.sync2 ? (void *)&c_s2 : (void *)&c_dr};
+        .pNext = c_base};
     VkPhysicalDeviceExtendedDynamicState2FeaturesEXT c_eds2 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT, .extendedDynamicState2 = VK_TRUE, .pNext = &c_eds};
+    if (g_vk.eds) c_base = &c_eds2;
     VkPhysicalDeviceTimelineSemaphoreFeatures c_tl = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
-                                                      .timelineSemaphore = VK_TRUE, .pNext = &c_eds2};
+                                                      .timelineSemaphore = VK_TRUE, .pNext = c_base};
     if (g_vk.api < VK_API_VERSION_1_3) {
-        f12.pNext = &c_eds2;
+        f12.pNext = c_base;
         f11.storageBuffer16BitAccess = VK_FALSE;  // (not every driver has it, and no shader declares it)
         void *head = g_vk.api < VK_API_VERSION_1_2 ? (void *)&c_tl : (void *)&f11;
         ff.pNext = head;
