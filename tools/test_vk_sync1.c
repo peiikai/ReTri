@@ -36,11 +36,11 @@ static void vkCmdWriteTimestamp(VkCommandBuffer cb, VkPipelineStageFlagBits s, V
 }
 static VkResult vkQueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *s, VkFence fence) {
     (void)queue, (void)n;
-    got.submits++, got.si = *s, got.tl = *(const VkTimelineSemaphoreSubmitInfo *)s->pNext, got.fence = fence;
+    got.submits++, got.si = *s, got.tl = s->pNext ? *(const VkTimelineSemaphoreSubmitInfo *)s->pNext : (VkTimelineSemaphoreSubmitInfo){0}, got.fence = fence;
     for (uint32_t i = 0; i < s->commandBufferCount && i < 2; i++) got.cbs[i] = s->pCommandBuffers[i];
     if (s->waitSemaphoreCount) got.wait = s->pWaitSemaphores[0], got.wait_stage = s->pWaitDstStageMask[0];
     for (uint32_t i = 0; i < s->signalSemaphoreCount && i < 2; i++)
-        got.sig[i] = s->pSignalSemaphores[i], got.sig_value[i] = got.tl.pSignalSemaphoreValues[i];
+        got.sig[i] = s->pSignalSemaphores[i], got.sig_value[i] = s->pNext ? got.tl.pSignalSemaphoreValues[i] : 0;
     return VK_SUCCESS;
 }
 #include "../runtime/nvn/vulkan/vk_sync1.h"
@@ -120,15 +120,17 @@ int main(void) {
     CHECK(got.si.signalSemaphoreCount == 2 && got.sig[0] == sg[0].semaphore && got.sig[1] == sg[1].semaphore);
     CHECK(got.tl.sType == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO && got.tl.waitSemaphoreValueCount == 1 &&
           got.tl.signalSemaphoreValueCount == 2 && got.sig_value[0] == 5000000001ull);
+    sg[0].value = 0;  // (binary semaphores only: no structure of an extension the driver may lack)
+    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) == VK_SUCCESS && got.submits == 2 && !got.si.pNext);
     si.commandBufferInfoCount = SYNC1_MAX + 1;  // (more than it can carry: refused, not cut short)
-    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS && got.submits == 1);
+    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS && got.submits == 2);
     si.commandBufferInfoCount = 2, si.flags = VK_SUBMIT_PROTECTED_BIT;  // (flags or a chain it would drop: refused too)
-    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS && got.submits == 1);
+    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS && got.submits == 2);
     VkTimelineSemaphoreSubmitInfo chained = {.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     si.flags = 0, si.pNext = &chained;
-    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS && got.submits == 1);
+    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS && got.submits == 2);
     si.pNext = NULL;
-    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) == VK_SUCCESS && got.submits == 2);
+    CHECK(sync1_submit(VK_NULL_HANDLE, 1, &si, VK_NULL_HANDLE) == VK_SUCCESS && got.submits == 3);
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
