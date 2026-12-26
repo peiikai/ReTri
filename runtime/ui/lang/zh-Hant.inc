@@ -2315,7 +2315,6 @@
 {"No romfs folder in this zip.", "此 zip 中沒有 romfs 資料夾。"},
 {"A mod with this name is already there.", "已有同名模組。"},
 {"Couldn't add the mod.", "無法新增模組。"},
-{"Adding a zip isn't supported here yet.", "此處暫不支援新增 zip。"},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "無法新增模組：zip 中有檔案使用了 Windows 為裝置保留的名稱（NUL、CON、COM1 等）。請重新命名後再次新增該 zip。"},
 {"1 file", "1 個檔案"},
 {"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "語言：取代遊戲的%s文字。開啟時，不論設定為何，遊戲都使用此語言。"},

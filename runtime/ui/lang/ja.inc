@@ -2315,7 +2315,6 @@
 {"No romfs folder in this zip.", "この zip には romfs フォルダがありません。"},
 {"A mod with this name is already there.", "同じ名前の MOD がすでにあります。"},
 {"Couldn't add the mod.", "MOD を追加できませんでした。"},
-{"Adding a zip isn't supported here yet.", "ここではまだ zip を追加できません。"},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "MODを追加できませんでした：zip内のファイルに、Windowsがデバイス用に予約している名前（NUL、CON、COM1など）が使われています。名前を変えてから、もう一度zipを追加してください。"},
 {"1 file", "1 ファイル"},
 {"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "言語：ゲームの%sのテキストを置き換えます。オンの間は、設定に関係なくゲームはこの言語になります。"},

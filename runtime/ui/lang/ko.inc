@@ -2315,7 +2315,6 @@
 {"No romfs folder in this zip.", "이 zip에 romfs 폴더가 없습니다."},
 {"A mod with this name is already there.", "같은 이름의 모드가 이미 있습니다."},
 {"Couldn't add the mod.", "모드를 추가할 수 없습니다."},
-{"Adding a zip isn't supported here yet.", "여기서는 아직 zip을 추가할 수 없습니다."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "모드를 추가할 수 없습니다: zip 안의 파일 이름이 Windows가 장치용으로 예약한 이름(NUL, CON, COM1...)입니다. 이름을 바꾼 뒤 zip을 다시 추가하세요."},
 {"1 file", "파일 1개"},
 {"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "언어: 게임의 %s 텍스트를 대신합니다. 켜져 있는 동안에는 설정과 관계없이 게임이 이 언어로 표시됩니다."},

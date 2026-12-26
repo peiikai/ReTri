@@ -2315,7 +2315,6 @@
 {"No romfs folder in this zip.", "Nessuna cartella romfs in questo zip."},
 {"A mod with this name is already there.", "C'è già una mod con questo nome."},
 {"Couldn't add the mod.", "Impossibile aggiungere la mod."},
-{"Adding a zip isn't supported here yet.", "Qui non si possono ancora aggiungere zip."},
 {"Couldn't add the mod: a file in the zip has a name Windows keeps for devices (NUL, CON, COM1...). Rename it, then add the zip again.", "Impossibile aggiungere la mod: un file nello zip ha un nome che Windows riserva ai dispositivi (NUL, CON, COM1...). Rinominalo, poi aggiungi di nuovo lo zip."},
 {"1 file", "1 file"},
 {"Language: it takes the place of the game's %s text. While it's on, the game is in this language, whatever Settings says.", "Lingua: sostituisce il testo %s del gioco. Finché è attiva, il gioco è in questa lingua, qualunque cosa dicano le Impostazioni."},
