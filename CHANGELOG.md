@@ -7,9 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- Mods (#263): a Mods page on the start screen. Add a mod as a .zip (macOS, Windows, Linux) or put its folder in
-  `mods` in the data folder, then turn it on or off, change the order or remove it. A mod's `romfs` replaces or adds
-  game files when the game starts; mods made for Switch emulators work as they are. See docs/mods.md.
+- Mods (#263): a Mods page on the start screen. Add a mod as a .zip (on Android, iPhone and iPad
+  through the system's file picker) or put its folder in `mods` in the data folder, then turn it on or off, change the
+  order or remove it. A mod's `romfs` replaces or adds game files when the game starts; mods made for Switch emulators
+  work as they are. See docs/mods.md.
 - Language mods: a translation can be a mod, right-to-left languages like Arabic included. While it's on, the game
   plays in that language whatever Settings > Language says; the menus keep the player's language. Arabic text is
   joined and laid out right to left (7akeem0's work, #313). See docs/mods.md, "Language mods".

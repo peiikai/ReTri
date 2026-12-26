@@ -271,6 +271,25 @@ JNIEXPORT void JNICALL Java_com_retri_ReTriActivity_nativeSavesPicked(JNIEnv *en
     free(files), free(js);
 }
 
+static void (*g_mod_copying)(void);
+static void (*g_mod_picked)(const char *);
+bool android_pick_mod_zip(void (*copying)(void), void (*done)(const char *path)) {
+    g_mod_copying = copying, g_mod_picked = done;
+    return android_call("pickModZip");
+}
+JNIEXPORT void JNICALL Java_com_retri_ReTriActivity_nativeModZipCopying(JNIEnv *env, jclass cls) {
+    (void)env, (void)cls;
+    if (g_mod_copying) g_mod_copying();
+}
+JNIEXPORT void JNICALL Java_com_retri_ReTriActivity_nativeModZipPicked(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    void (*done)(const char *) = g_mod_picked;
+    if (!done) return;
+    const char *p = path ? (*env)->GetStringUTFChars(env, path, NULL) : NULL;
+    done(p);
+    if (p) (*env)->ReleaseStringUTFChars(env, path, p);
+}
+
 bool android_export_saves(const char *local, const char *name, void (*done)(int result)) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = (jobject)SDL_GetAndroidActivity();
