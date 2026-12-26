@@ -143,6 +143,11 @@ None of these need game files unless they say so. CI runs most of them on every 
   Arabic text and its font.
 - Windows: `python tools/test_windows_processes.py` (helper processes and crash exit codes).
 - Shaders: `tools/test_translate.sh` and `tools/test_vk_pipelines.sh` ([docs/BUILD-windows.md](docs/BUILD-windows.md)).
+- Android drivers below Vulkan 1.3, without a GPU (build lines at their tops, they need the Vulkan headers):
+  `tools/test_vk_compat.c` checks the shaders' discards below Vulkan 1.3, `tools/test_vk_sync1.c` what reaches a driver
+  without synchronization2, `tools/test_vk_fixed_state.c` what a pipeline gets without extended dynamic state,
+  `tools/test_vk_render_pass.c` the render passes and framebuffers made without dynamic rendering, `tools/test_vk_timeline.c`
+  the fences that stand in for timeline semaphores.
 
 ## The game code generator
 

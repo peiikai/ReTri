@@ -6,8 +6,10 @@ The Android port comes from [mamcjr's LASRecompAndroid](https://github.com/mamcj
 LAS Recomp. The player picks their game files folder with Android's own folder picker, the setup copies them in and
 builds the game code on the device, and the game plays with a controller or touch controls.
 
-The floor is a Snapdragon 865 (Adreno 650) or as fast, 8 GB of RAM, at 720p. Older Adreno phones ship a Vulkan 1.1
-driver and need a Turnip driver package (Settings > System); "Tested devices" below names the one we tested last.
+The floor is a Snapdragon 865 (Adreno 650) or as fast, 8 GB of RAM, at 720p. Any Vulkan 1.1 driver can run it: what
+the backend uses of 1.2 and 1.3 comes from the driver's extensions where it has them, with a fallback for each where it
+doesn't (`runtime/nvn/vulkan/vk_compat.h`). The fallbacks cost some speed, so on older Adreno phones a Turnip driver
+package (Settings > System) is still the better choice. "Tested devices" below names the one we tested last.
 
 Nothing from the game ships in the app. The game code is built on the device from the player's own extracted game
 files, as on the desktop.

@@ -1,5 +1,5 @@
 // Dear ImGui's Vulkan backend on our device (start screen and in-game menu; both draw inside the window image's
-// dynamic rendering begun by vk_frame_begin).
+// rendering begun by vk_frame_begin).
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
 
@@ -47,7 +47,7 @@ extern "C" bool vk_imgui_backend_init(void) {
 #endif
     las_imgui_dyn_vertex = g_vk.vids;
     ImGui_ImplVulkan_InitInfo ii = {};
-    ii.ApiVersion = VK_API_VERSION_1_3;
+    ii.ApiVersion = g_vk.api;  // (below 1.3 it loads vkCmdBeginRenderingKHR)
     ii.Instance = g_vk.inst;
     ii.PhysicalDevice = g_vk.phys;
     ii.Device = g_vk.dev;
@@ -62,6 +62,12 @@ extern "C" bool vk_imgui_backend_init(void) {
     ii.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
     ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &g_vk.sc_format;
+#ifdef __ANDROID__
+    if (!g_vk.dyn_render) {  // (ImGui looks the driver's functions up itself, and stops without them)
+        ii.UseDynamicRendering = false;
+        ii.RenderPass = vk_window_render_pass();
+    }
+#endif
     bool ok = ImGui_ImplVulkan_Init(&ii);
     if (!ok) LOG("[vk] ImGui Vulkan backend init failed\n");
     // The font texture now (the fonts were added before this): ImGui uploads it with a submission and a queue wait of

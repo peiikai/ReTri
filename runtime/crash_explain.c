@@ -149,8 +149,8 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
     } else if (has("VK_") || has("Vulkan")) {
         snprintf(head, sizeof head, "Graphics driver error");
 #ifdef __ANDROID__
-        snprintf(what, sizeof what, "ReTri needs a graphics driver with Vulkan 1.3. On Adreno GPUs a Turnip driver "
-                 "package can give it. If it keeps happening, please report it with the log file below.");
+        snprintf(what, sizeof what, "ReTri needs a graphics driver with Vulkan 1.1 or newer. On Adreno GPUs a Turnip "
+                 "driver package can give a better one. If it keeps happening, please report it with the log file below.");
 #else
         snprintf(what, sizeof what, "ReTri needs a graphics driver with Vulkan 1.3: install the latest driver for "
                  "your GPU (NVIDIA, AMD or Intel). If it keeps happening, please report it with the log file below.");
