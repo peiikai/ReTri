@@ -118,11 +118,15 @@ None of these need game files unless they say so. CI runs most of them on every 
   resume.
 - `python3 tools/test_cli.py`: the command line for launchers (needs `build/eowrecomp`).
 - `python3 tools/test_data_move.py`: moving the data folder.
+- `python3 tools/test_mods.py`: the mods list (`runtime/mods.c`): the order file, overlaps, game versions, emulator
+  folder layouts, links, FIFOs and oversized mod.json, and zip import, without game data.
 - `python3 tools/test_saves.py`: saves files (`runtime/saves.c`): export, import with backups, damaged saves,
   unsafe names, emulator save folders and imports cut off at every step, without game data.
 - `python3 tools/test_game_file_links.py`: setup and Delete game files never change the player's files through the
   data folder's links. `tools/test_game_files_read_only.sh <game files>` runs setup, play and delete under a guard
   that reports any write to those files (macOS, Linux; needs game files).
+- `python3 tools/test_sharp_text.py`: the glyphs drawn at twice the size for a large window, with whole and damaged
+  fonts, and which UI textures count as a pane's own.
 - `python3 tools/test_gen_cpp.py build/lasgen <extracted folder> --game eow`: the C++ generator against the Python
   one (needs game files).
 - `python3 tools/test_game_addresses.py`: the address tables of every game version and the patch output (with
@@ -135,6 +139,8 @@ None of these need game files unless they say so. CI runs most of them on every 
   runtime/nvn/tegra.c -o build/test-avx512 && build/test-avx512` (on a CPU without AVX-512 only the plain ones run).
 - Linux soft page write tracking: `clang -O2 -pthread tools/test_soft_tracking.c -o build/test-soft-tracking &&
   build/test-soft-tracking` (needs 4K pages: Linux, or macOS with `-arch x86_64`).
+- `python3 tools/test_arabic.py`: the Arabic shaping and right-to-left layout hooks, off and on, and the checks on
+  Arabic text and its font.
 - Windows: `python tools/test_windows_processes.py` (helper processes and crash exit codes).
 - Shaders: `tools/test_translate.sh` and `tools/test_vk_pipelines.sh` ([docs/BUILD-windows.md](docs/BUILD-windows.md)).
 - Android drivers below Vulkan 1.3, without a GPU (build lines at their tops, they need the Vulkan headers):

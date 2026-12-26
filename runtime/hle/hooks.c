@@ -18,6 +18,7 @@ void rt_owner_call_notify(Cpu *c, uint64_t obj);
 uint32_t rt_powerup_music_flags(Cpu *c, uint32_t flags, bool update);
 uint32_t rt_text_rate(uint32_t game_bits);  // text_speed.c
 int rt_text_snap(void);
+int rt_arabic(Cpu *c, uint64_t site);  // arabic.cpp
 
 // The hook sites (game_addresses.h): which one a site is, by the selected game version's table
 #define HOOK_SITES(X) \
@@ -57,6 +58,9 @@ static int hook_id(uint64_t site) {
 }
 
 int rt_hook(Cpu *c, uint64_t site) {
+    // Echoes of Wisdom only has the ARABIC_ sites (gen/patches.cpp, gen.py). A hook there for anything else has to be
+    // handled before this: rt_arabic runs the game's own instruction at a site it doesn't know.
+    if (g_other_ga) return rt_arabic(c, site);
     switch (hook_id(site)) {
     case H_BUFF_MUSIC_PICKUP_SITE:
         return !g_settings.powerup_music;

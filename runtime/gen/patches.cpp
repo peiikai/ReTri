@@ -753,6 +753,22 @@ void build_other_patches(const std::string &game, const AddressTable *t, Module 
             if (a) P[a] = eow_aspect;
         for (uint64_t a : eow_spot_sites)
             if (a) P[a] = eow_spot;
+        // (right-to-left text, runtime/arabic.cpp) hooks in the font code: the text reader's `mov w0, w8`, and calls,
+        // each checked to be a `bl` of the function the runtime takes it for. This game's only hooks: rt_hook
+        // (runtime/hle/hooks.c) hands every site to arabic.cpp.
+        ps.hooks[T("ARABIC_READ_SITE")] = {0x2a0803e0, {}};
+        auto call = [&](const char *site, const char *fn) {
+            uint64_t a = T(site);
+            ps.hooks[a] = {0x94000000u | (uint32_t)((int64_t)(T(fn) - a) >> 2 & 0x3FFFFFF), {}};
+        };
+        call("ARABIC_GLYPH_SITE", "ARABIC_CHAR_PRINT");
+        call("ARABIC_PRINT_SITE", "ARABIC_PRINT_IMPL");
+        call("ARABIC_PRINT_LINES_SITE", "ARABIC_PRINT_IMPL");
+        call("ARABIC_BEGIN_SITE", "ARABIC_START_PRINT");
+        call("ARABIC_END_SITE", "ARABIC_END_PRINT");
+        call("ARABIC_REGISTER_SITE", "ARABIC_REGISTER_CHAR");
+        call("ARABIC_REGISTER_UTF8_SITE", "ARABIC_REGISTER_CHAR");
+        call("ARABIC_BULK_SITE", "ARABIC_REGISTER_BULK");
     }
 }
 

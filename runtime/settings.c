@@ -181,7 +181,11 @@ const char *settings_menu_language(void) {
     return i > LANG_AUTO && i < N_LANGUAGES ? g_language_codes[i] : host_language();
 }
 
-const char *settings_language(void) { return settings_menu_language(); }
+char g_game_language[16], g_game_font[1100];
+const char *settings_language(void) {
+    if (g_game_language[0]) return g_game_language;  // (a language mod wins: runtime/mods.h)
+    return settings_menu_language();
+}
 
 const char *settings_language_name(void) {
     const char *c = settings_menu_language();

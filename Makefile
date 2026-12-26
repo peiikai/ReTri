@@ -521,6 +521,7 @@ dist:
 	cp README.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
 	if [ -f $(WIN_B)/crashpad_handler.exe ]; then cp licenses/sentry-native.txt "$(DIST)/sentry-native-LICENSE.txt"; fi
 	cp licenses/miniz.txt "$(DIST)/miniz-LICENSE.txt"  # (built in: saves files, the iOS export)
+	cp licenses/yyjson.txt "$(DIST)/yyjson-LICENSE.txt"  # (built in: mods' mod.json)
 	cp tools/recomplauncher.json "$(DIST)/"  # (launchers read it next to the program: docs/debug-hooks.md "Command line")
 	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/eowrecomp.exe $$(ls $(WIN_B)/crashpad_handler.exe $(WIN_B)/crashpad_wer.dll 2>/dev/null) | awk '(/ucrt64/ || /clangarm64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
 	    xargs -I{} cp -u {} "$(DIST)/"

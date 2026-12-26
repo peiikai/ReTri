@@ -367,6 +367,8 @@ static id<MTLCommandBuffer> cb(void) {
 }
 
 void renderer_texture_scale(NvnTexture *t, float *sx, float *sy);
+bool renderer_texture_pane(NvnTexture *t);      // (metal.m: sharp text)
+bool renderer_texture_scalable(NvnTexture *t);
 void renderer_texture_fraction(NvnTexture *t, float *fx, float *fy);  // (metal.m: the part the contents occupy)
 void renderer_get_scale(float *sx, float *sy);
 static float pass_sx = 1, pass_sy = 1;  // allocation scale of the current pass's attachments
@@ -2604,6 +2606,51 @@ static bool is_attachment(NvnTexture *t) {
     return false;
 }
 
+static void draw_copy(id<MTLTexture> s, int sx0, int sy0, int sw, int sh, id<MTLTexture> d, int dx0, int dy0, int dw, int dh,
+                      bool linear, bool mirror_y);
+
+// Sharp text: a copy of a pane's own texture (metal.m tex_pane) at the size the game gave it, a texel per layout unit,
+// for the blur of the pane's shadow. The blur takes a sample every two of those texels, between them, so that linear
+// filtering reads both; in the enlarged texture it skipped texels, which left stripes in the shadow. Scaled down by two
+// at most at a time, for the same reason (runtime/nvn/vulkan/exec.c pane_small). Made for each such draw; panes of one
+// size share the textures, apart from two that one draw reads.
+static id<MTLTexture> pane_small(NvnTexture *t, id<MTLTexture> src) {
+    static __strong id<MTLTexture> img[64];  // (the system menu's lines: 28 sizes on a page)
+    static int nimg;
+    while (src.width > t->width || src.height > t->height) {
+        NSUInteger sw = src.width, sh = src.height, tw = t->width, th = t->height;
+        NSUInteger w = sw >= 4 * tw ? sw / 2 : sw > 2 * tw ? 2 * tw : tw;
+        NSUInteger h = sh >= 4 * th ? sh / 2 : sh > 2 * th ? 2 * th : th;
+        id<MTLTexture> d = nil;
+        for (int i = 0; i < 64 && !d; i++) {
+            if (!img[i] || img[i].width != w || img[i].height != h || img[i].pixelFormat != src.pixelFormat) continue;
+            bool taken = false;  // (another pane of this size that the same draw reads)
+            for (int k = 0; k < nfeedback; k++) taken |= feedback_copy[k] == img[i];
+            if (!taken) d = img[i];
+        }
+        if (!d) {
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:src.pixelFormat width:w height:h
+                                                                                      mipmapped:NO];
+            td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            td.storageMode = MTLStorageModePrivate;
+            d = [dev newTextureWithDescriptor:td];
+            if (!d) return src;
+            img[nimg++ & 63] = d;
+        }
+        draw_copy(src, 0, 0, (int)sw, (int)sh, d, 0, 0, (int)w, (int)h, true, false);
+        src = d;
+    }
+    return src;
+}
+
+// (sharp text) A pane's own texture drawn into its shadow's: the first pass of the blur. The shadow is R8, and not
+// enlarged unless it happens to be 16:9.
+static bool pane_blur_source(NvnTexture *t) {
+    NvnTexture *c = st.rt.ncolor ? st.rt.color[0] : NULL;
+    return t && t->samples <= 1 && renderer_texture_pane(t) && c &&
+           (!renderer_texture_scalable(c) || (c->layout.fmt && c->layout.fmt->bpb == 1));
+}
+
 static void resolve_feedback(Prog *pr) {
     nfeedback = 0;
     static int off = -1;
@@ -2613,10 +2660,18 @@ static void resolve_feedback(Prog *pr) {
     for (int sg = 0; sg < 2; sg++)
         for (int i = 0; i < infos[sg]->ntex; i++) {
             NvnTexture *t = shader_texture_object(sg, &infos[sg]->tex[i]);
-            if (!is_attachment(t)) continue;
+            bool att = is_attachment(t), small = !att && pane_blur_source(t);
+            if (!att && !small) continue;
             bool have = false;
             for (int k = 0; k < nfeedback; k++) have |= feedback_tex[k] == t;
             if (have || nfeedback == 4) continue;
+            if (small) {
+                end_pass();
+                feedback_tex[nfeedback] = t;
+                feedback_copy[nfeedback++] = pane_small(t, renderer_texture(t, nil, true));
+                st.rt_dirty = true;  // the pass resumes (loading) after the copies
+                continue;
+            }
             if (!g_snap_copies) g_snap_copies = [NSMutableDictionary new];
             NSMutableDictionary *copies = g_snap_copies;
             NSValue *key = [NSValue valueWithPointer:t];
@@ -2744,6 +2799,8 @@ static void bind_textures(int stage, ShaderInfo *si) {
             }
             if (e->tex && i < 64) {
                 renderer_texture_scale(alias ? alias : e->tex, &tex_sc[stage][i][0], &tex_sc[stage][i][1]);
+                // (sharp text: a pane's own texture is no scene: the widescreen decision goes by the scales)
+                if (renderer_texture_pane(alias ? alias : e->tex)) tex_sc[stage][i][0] = tex_sc[stage][i][1] = 1;
                 renderer_texture_fraction(alias ? alias : e->tex, &tex_fr[stage][i][0], &tex_fr[stage][i][1]);
                 if (alias) {  // (the alias's UVs span its own size: the render target's texels at the same coordinates)
                     tex_fr[stage][i][0] *= (float)e->tex->width / (float)alias->width;
@@ -3950,7 +4007,11 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (e->tex) tex = sampled_texture(e->tex, &e->view, e->has_view, st_->type);
             else if (e->dead_format) nvn_dead_slot_sampled(e, tic);
-            if (e->tex && i < 64) { renderer_texture_scale(e->tex, &tex_sc[0][i][0], &tex_sc[0][i][1]); renderer_texture_fraction(e->tex, &tex_fr[0][i][0], &tex_fr[0][i][1]); }
+            if (e->tex && i < 64) {
+                renderer_texture_scale(e->tex, &tex_sc[0][i][0], &tex_sc[0][i][1]);
+                if (renderer_texture_pane(e->tex)) tex_sc[0][i][0] = tex_sc[0][i][1] = 1;  // (as bind_textures)
+                renderer_texture_fraction(e->tex, &tex_fr[0][i][0], &tex_fr[0][i][1]);
+            }
             if (e->tex && ENV("LARECOMP_LOG_CS_STENCIL") && (e->has_view && (e->view.setmask & 16) ? e->view.ds_mode : e->tex->ds_mode) == 1) {
                 static uint64_t seen[64]; static int nseen;  // (debug) compute reading a depth / stencil texture's stencil
                 int k = 0; for (; k < nseen && seen[k] != cs_addr_of_current(); k++) {}

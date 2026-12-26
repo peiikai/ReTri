@@ -18,6 +18,7 @@
 #include "../hle.h"
 #include "../rando.h"
 #include "../ipc.h"
+#include "../mods.h"
 #include "../platform.h"
 #include "../game_addresses.h"
 #include "../romfs_build.h"
@@ -180,7 +181,7 @@ static int ov_file_fd(int i) {
         if (fd < 0) errno = error;
     }
     if (fd < 0) {
-        if (!ov[i].warned) LOG("[fs] ERROR: can't open randomizer file %s (%s): the game reads zeros there\n", ov[i].path,
+        if (!ov[i].warned) LOG("[fs] ERROR: can't open replacement file %s (%s): the game reads zeros there\n", ov[i].path,
                                strerror(errno));
         ov[i].warned = true;
         return -1;
@@ -201,6 +202,7 @@ RT_ON_RESET(fs_reset) {
     pthread_mutex_lock(&g_ov_lock);
     ov_fds_close();
     pthread_mutex_unlock(&g_ov_lock);
+    mods_unmount();
     for (int i = 0; i < ov_n; i++) free(ov[i].path);
     for (int i = 0; i < npatches; i++) free(patches[i].data);  // (ov_meta and the extended table are among these)
     for (int i = 0; i < rom_nfiles; i++) free(rom_files[i].path);
@@ -248,7 +250,7 @@ static uint32_t romfs_hash(uint32_t parent, const char *name, uint32_t len) {
 
 static int path_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-typedef struct { char rel[1024]; char host[1200]; uint64_t size; } NewFile;
+typedef struct { char rel[1024]; char host[2200]; uint64_t size; } NewFile;  // (host: a mod's path can be long)
 
 static void walk_new(const char *root, const char *rel, char **known, int nknown, NewFile **out, int *n, int *cap) {
     char dirp[1200];
@@ -297,15 +299,31 @@ static int64_t dir_lookup(const uint8_t *dm, uint64_t dsz, const char *path) {
 
 static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz, uint64_t fsz) {
     const char *seed = rando_seed_dir();
-    if (!seed) return;
+    if (!seed && !mods_file_count()) return;
     char root[1100];
-    snprintf(root, sizeof root, "%s/romfs", seed);
-    char **known = malloc(sizeof *known * rom_nfiles);
+    snprintf(root, sizeof root, "%s/romfs", seed ? seed : "");
+    char **known = malloc(sizeof *known * (rom_nfiles ? rom_nfiles : 1));
     for (int i = 0; i < rom_nfiles; i++) known[i] = rom_files[i].path;
     qsort(known, rom_nfiles, sizeof *known, path_cmp);
     NewFile *nf = NULL;
     int n = 0, cap = 0;
-    walk_new(root, "", known, rom_nfiles, &nf, &n, &cap);
+    if (seed) walk_new(root, "", known, rom_nfiles, &nf, &n, &cap);
+    // files the mods add (runtime/mods.h): after the seed's, which win - a path the seed adds too is the seed's
+    int from_seed = n;
+    for (int k = 0, nm = mods_file_count(); k < nm; k++) {
+        const char *rel = mods_file_rel(k);
+        if (bsearch(&rel, known, rom_nfiles, sizeof *known, path_cmp)) continue;  // (replaces one: rom_index's)
+        bool seeds = false;
+        for (int j = 0; j < from_seed && !seeds; j++) seeds = !strcmp(nf[j].rel, rel);
+        if (seeds) continue;
+        struct stat sb;
+        if (stat(mods_file_host(k), &sb)) continue;
+        if (n == cap) { cap = cap ? cap * 2 : 64; nf = realloc(nf, sizeof *nf * cap); }
+        strlcpy(nf[n].rel, rel, sizeof nf[n].rel);
+        strlcpy(nf[n].host, mods_file_host(k), sizeof nf[n].host);
+        nf[n].size = (uint64_t)sb.st_size;
+        n++;
+    }
     free(known);
     if (!n) return;
     rom_files = realloc(rom_files, sizeof(RomFile) * (rom_nfiles + n));
@@ -340,7 +358,10 @@ static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz,
         const char *name = slash ? slash + 1 : nf[i].rel;
         if (slash) *slash = 0; else dirp[0] = 0;
         int64_t dir = dir_lookup(dcopy, dsz, dirp);
-        if (dir < 0) { LOG("[fs] seed file %s: directory not in the game's RomFS, skipped\n", nf[i].rel); continue; }
+        if (dir < 0) {
+            LOG("[fs] %s file %s: directory not in the game's RomFS, skipped\n", i < from_seed ? "seed" : "mod", nf[i].rel);
+            continue;
+        }
         uint32_t nl = (uint32_t)strlen(name), d32 = (uint32_t)dir, entry = (uint32_t)o, child;
         memcpy(&child, dcopy + dir + 0xC, 4);  // dir's first file -> becomes our sibling
         uint64_t rel = data_at - rom_data_off, size = nf[i].size;
@@ -374,7 +395,17 @@ static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz,
     patches[npatches++] = (Patch){0, 0x50, head};
     patches[npatches++] = (Patch){h[3], dsz, dcopy};
     patches[npatches++] = (Patch){hoff, hsz, hcopy};
-    LOG("[fs] randomizer: %d new romfs files\n", added);
+    LOG("[fs] %d new romfs files (seed and mods)\n", added);
+}
+
+// the game's release ("1.0.2"), from the exefs folder beside romfs/ (NULL: not known)
+static const char *game_release_dir(void) {
+    static char label[32];
+    char exefs[1100];
+    size_t dl = g_romfs_dir ? strlen(g_romfs_dir) : 0;
+    if (dl <= 6 || dl >= sizeof exefs || strcmp(g_romfs_dir + dl - 6, "/romfs")) return NULL;
+    snprintf(exefs, sizeof exefs, "%.*s/exefs", (int)(dl - 6), g_romfs_dir);
+    return game_release_label(exefs, label, sizeof label);
 }
 
 static void rom_index(void) {
@@ -406,11 +437,16 @@ static void rom_index(void) {
         rom_files[rom_nfiles++] = (RomFile){rom_data_off + data, size, path, (uint32_t)o};
         o += 0x20 + ((namelen + 3) & ~3u);
     }
-    // Randomizer seed: replacement files are served from the seed folder. The file-meta table is patched
-    // (in a copy) to point them at data appended past the end of the image; reads there go to host files.
+    // Randomizer seed and mods: replacement files are served from the seed folder or a mod's. The file-meta table is
+    // patched (in a copy) to point them at data appended past the end of the image; reads there go to host files. A
+    // seed's file wins over a mod's (the seed's logic may depend on it).
+    mods_set_game(game_release_dir());
+    mods_mount();
     for (int i = 0; i < rom_nfiles; i++) {
-        char host[1200];
-        if (!rando_romfs_override(rom_files[i].path, host, sizeof host)) continue;
+        char host[2200];  // (a mod's romfs folder, up to 1100, and the path in it)
+        if (!rando_romfs_override(rom_files[i].path, host, sizeof host) &&
+            !mods_romfs_file(rom_files[i].path, host, sizeof host))
+            continue;
         struct stat sb;
         if (stat(host, &sb)) continue;
         if (!ov_meta) {
@@ -432,7 +468,7 @@ static void rom_index(void) {
         ov_n++;
         ov_end = (ov_end + size + 0xF) & ~0xFull;
     }
-    if (ov_n) LOG("[fs] randomizer: %d romfs files replaced\n", ov_n);
+    if (ov_n) LOG("[fs] %d romfs files replaced (seed and mods)\n", ov_n);
     if (ov_meta) { patches[npatches++] = (Patch){ov_meta_off, ov_meta_size, ov_meta}; }
     // The game's own files (before a seed's added files; the crash dialog checks them), their sizes summed (the files
     // that aren't the game's left out: issue #553), and the files that aren't the game's named. Copies of the game code at the root (game_romfs_exefs_copy) are left out.
@@ -502,7 +538,7 @@ static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
                     plat_os_write((uint64_t)(uintptr_t)(dst + done), want);
                     r = fd < 0 ? -1 : pread(fd, dst + done, want, (off_t)in);
                     if (fd >= 0 && r != (ssize_t)want && !ov[i].warned) {
-                        LOG("[fs] ERROR: short read of randomizer file %s at %llu (%lld of %llu bytes, %s): zeros "
+                        LOG("[fs] ERROR: short read of replacement file %s at %llu (%lld of %llu bytes, %s): zeros "
                             "there\n", ov[i].path, (unsigned long long)in, (long long)r, (unsigned long long)want,
                             r < 0 ? strerror(errno) : "file changed?");
                         ov[i].warned = true;

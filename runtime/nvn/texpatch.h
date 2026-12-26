@@ -30,7 +30,8 @@ const char *texpatch_eow_slot_icon(int slot);  // (0 Y, 1 X, 2 A: Swordfighter F
 // texpatch_note_draw, with the draw's vertex uniforms (where a layout pane is drawn)
 void texpatch_note_draw_at(int id, const float *ui, uint64_t size);
 // What the game shows: 1 the title screen, 2 the file select (drawn in the last few frames), else 0. EoW: 2 its file
-// list, 3 a file picked (Start, Copy, Delete under it); 0 with a level loaded.
+// list, 3 a file picked (Start, Copy, Delete under it); 0 with a level loaded. The title also with a mod that changes
+// its logo (its movie counts too); the file list only by its own textures, as a tap there goes by where they're drawn.
 int texpatch_title_screen(void);
 // EoW's file list: the files drawn now, their heights top first (layout units: 1080 high, y up, 0 in the middle), at
 // most `max`; and the cursor's height (NAN when not seen). Returns how many.

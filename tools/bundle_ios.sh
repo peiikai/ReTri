@@ -104,6 +104,7 @@ cp third_party/ryujinx/LICENSE.txt "$APP/LICENSES/audio-renderer-port-LICENSE.tx
 cp third_party/imgui/LICENSE.txt "$APP/LICENSES/imgui-LICENSE.txt"
 cp third_party/smaa/LICENSE.txt "$APP/LICENSES/SMAA-LICENSE.txt"
 cp licenses/miniz.txt "$APP/LICENSES/miniz-LICENSE.txt"  # (zip archives: Export / Import saves)
+cp licenses/yyjson.txt "$APP/LICENSES/yyjson-LICENSE.txt"  # (mods' mod.json)
 # (by name: a build/deps-ios from before the Python removal still holds Python's and its packages' texts, which
 # then went into the kit)
 for f in SDL3-LICENSE.txt FFmpeg-COPYING.LGPLv2.1.txt; do

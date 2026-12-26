@@ -171,8 +171,13 @@ extern int g_default_res_mode;  // RES_*: likewise
 // An integrated GPU (as settings_resolve_defaults was told): the fixed 1x renders 1280x720 there, what the game itself
 // picked on such a GPU (runtime/nvn/output_scale.c)
 extern bool g_gpu_integrated;
-// The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
+// The language code to serve the game ("es", "en-US", ...): a language mod's (g_game_language), else the setting, or
+// the host locale for LANG_AUTO
 const char *settings_language(void);
+// A language mod's (runtime/mods_language.cpp, at boot): the language the game is told instead of the setting's, and
+// the font for its Standard text ("" none)
+extern char g_game_language[16];
+extern char g_game_font[1100];
 // The menus' language code: the same one (every menu language is one of the game's)
 const char *settings_menu_language(void);
 // That code's name for the menu ("Spanish")

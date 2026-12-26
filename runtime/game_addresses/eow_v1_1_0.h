@@ -1,6 +1,6 @@
 // Echoes of Wisdom 1.1.0: the game code ReTri patches (runtime/gen/patches.cpp, tools/gen.py) and calls
-// (runtime/hle/warp_other.c) and reads (runtime/hle/cheats_other.c). Addresses only; the same names in every
-// build's table (games.h), 0x0: not in this build.
+// (runtime/hle/warp_other.c, runtime/arabic.cpp) and reads (runtime/hle/cheats_other.c). Addresses only; the same
+// names in every build's table (games.h), 0x0: not in this build.
 // Mapped from 1.0.2 (identical functions, the code that refers to each global and string, sites placed by instruction).
 // ASPECT_SITE_21..25 (the game's dynamic-resolution widths, 1080 - 36 x level lines at 16:9) are gone in 1.1.0.
 OTHER_ADDR(OPTNONE_TABLE_FN, 0x70013b17f0)
@@ -70,3 +70,22 @@ OTHER_ADDR(RUPEE_LOAD_SITE, 0x7000ea2ff0)
 OTHER_ADDR(WALK_SPEED_SITE, 0x70021f1960)
 OTHER_ADDR(TEXT_SNAP_SITE, 0x70026e2e84)
 OTHER_ADDR(TEXT_STEP_SITE, 0x70026e2e88)
+OTHER_ADDR(FONT_GLYPH_DRAWN_LR, 0x700008ec54)
+OTHER_ADDR(PANE_TEXTURE_LR, 0x700006bb80)
+OTHER_ADDR(PANE_CAPTURE_TEXTURE_LR, 0x700005a8c4)
+OTHER_ADDR(PANE_CAPTURE_RESULT_LR, 0x700005a918)
+OTHER_ADDR(ARABIC_READ_SITE, 0x7000087440)
+OTHER_ADDR(ARABIC_GLYPH_SITE, 0x7000092470)
+OTHER_ADDR(ARABIC_PRINT_SITE, 0x7000091dcc)
+OTHER_ADDR(ARABIC_PRINT_LINES_SITE, 0x7000091e54)
+OTHER_ADDR(ARABIC_BEGIN_SITE, 0x7000074290)
+OTHER_ADDR(ARABIC_END_SITE, 0x70000742e0)
+OTHER_ADDR(ARABIC_REGISTER_SITE, 0x700008bfc4)
+OTHER_ADDR(ARABIC_REGISTER_UTF8_SITE, 0x700008bf78)
+OTHER_ADDR(ARABIC_BULK_SITE, 0x700008e42c)
+OTHER_ADDR(ARABIC_PRINT_IMPL, 0x7000091e90)
+OTHER_ADDR(ARABIC_CHAR_PRINT, 0x700008616c)
+OTHER_ADDR(ARABIC_START_PRINT, 0x7000086430)
+OTHER_ADDR(ARABIC_END_PRINT, 0x700008643c)
+OTHER_ADDR(ARABIC_REGISTER_CHAR, 0x700008bac0)
+OTHER_ADDR(ARABIC_REGISTER_BULK, 0x700008e080)

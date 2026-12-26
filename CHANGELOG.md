@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Mods (#263): a Mods page on the start screen. Add a mod as a .zip (macOS, Windows, Linux) or put its folder in
+  `mods` in the data folder, then turn it on or off, change the order or remove it. A mod's `romfs` replaces or adds
+  game files when the game starts; mods made for Switch emulators work as they are. See docs/mods.md.
+- Language mods: a translation can be a mod, right-to-left languages like Arabic included. While it's on, the game
+  plays in that language whatever Settings > Language says; the menus keep the player's language. Arabic text is
+  joined and laid out right to left (7akeem0's work, #313). See docs/mods.md, "Language mods".
 - Settings > Language: English (UK). The game shows dates day first, as on a British console; the old English is
   now English (US). Auto picks English (UK) for British, Irish, Australian and New Zealand English.
 - Controller pop-up: a small notice in the top right corner when a controller connects or disconnects, on the start
@@ -32,6 +38,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the keys.
 - When the game image is upscaled to the window, the HUD, text and menus are drawn at the
   window's resolution, so they stay sharp.
+- Text is sharp on screens larger than 1080p, in every language: names, notices and lists at the
+  screen's resolution, and from about 1600 lines on (such as 4K) all letters, drawn at twice the size (port of
+  LAS Recomp, peiikai/LASRecomp#1098).
 - Game code build: the slowest files compile first, so a first build takes about a quarter less time.
 - Shaders whose pixels stop early take their texture detail level from the pixels still drawn beside them, so a
   decal's edge can't pick a far, blurry texture level and draw a thin outline (from LAS Recomp).

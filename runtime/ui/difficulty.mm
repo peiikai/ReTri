@@ -66,8 +66,12 @@ extern "C" void general_draw(float scale) {
         const char *names[N_LANGUAGES];
         names[0] = autol;
         for (int i = 1; i < N_LANGUAGES; i++) names[i] = g_language_endonyms[i];
-        if (opt_choice("Language", &g_settings.language, names, N_LANGUAGES, LANG_AUTO,
-                       "The language of the menus and the game's text. The game's text changes after a restart."))
+        // (a language mod is on: the game's text is its language whatever this says - runtime/mods.h)
+        const char *hint = g_game_language[0] ? LN("The language of the menus. A language mod is on: the game's text is in "
+                                                   "its language while it's on.")
+                                              : LN("The language of the menus and the game's text. The game's text changes "
+                                                   "after a restart.");
+        if (opt_choice("Language", &g_settings.language, names, N_LANGUAGES, LANG_AUTO, hint))
             settings_save();
     }
     bool la = !game_other();  // (another game on the engine: LA's own features stay out)

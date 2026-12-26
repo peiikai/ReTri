@@ -67,7 +67,7 @@ jobs:
       - name: Packages (docs/linux.md)
         run: |
           sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
@@ -116,8 +116,12 @@ jobs:
         run: python3 tools/test_cli.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Text speed hook
         run: python3 tools/test_text_speed.py
+      - name: Sharp text (the glyph sheet at twice the size)
+        run: python3 tools/test_sharp_text.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -pthread -o build/test-movie-extractor
@@ -145,6 +149,8 @@ jobs:
           build/test-desktop-entry build/desktop-test
       - name: Game-files delete guard (links, outside the data folder)
         run: DEPS="$HOME/sdl3" python3 tools/test_delete_guard.py
+      - name: Mods list (order, overlaps, emulator layouts, zip import)
+        run: python3 tools/test_mods.py
       - name: Game-file links never change the player's files
         run: DEPS="$HOME/sdl3" python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
@@ -245,7 +251,7 @@ jobs:
       - name: Packages (docs/linux.md)
         run: |
           sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends clang lld make pkg-config cmake ninja-build \
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev lld make pkg-config cmake ninja-build \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libvulkan-dev libshaderc-dev \
             libvulkan-memory-allocator-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
@@ -277,8 +283,12 @@ jobs:
         run: python3 tools/test_cli.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Text speed hook
         run: python3 tools/test_text_speed.py
+      - name: Sharp text (the glyph sheet at twice the size)
+        run: python3 tools/test_sharp_text.py
       - name: Movie extractor lifecycle regression
         run: |
           clang -std=gnu11 -O1 tools/test_movie_extractor.c $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -pthread -o build/test-movie-extractor
@@ -301,6 +311,8 @@ jobs:
           build/test-desktop-entry build/desktop-test
       - name: Game-files delete guard (links, outside the data folder)
         run: DEPS="$HOME/sdl3" python3 tools/test_delete_guard.py
+      - name: Mods list (order, overlaps, emulator layouts, zip import)
+        run: python3 tools/test_mods.py
       - name: Game-file links never change the player's files
         run: DEPS="$HOME/sdl3" python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
@@ -400,6 +412,8 @@ jobs:
         run: python3 tools/test_cli.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
         run: |
           clang -O2 -Iruntime tools/test_avx512.c runtime/avx512.c runtime/nvn/tegra.c -o build/test-avx512.exe
@@ -409,6 +423,8 @@ jobs:
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
+      - name: Mods list (order, overlaps, emulator layouts, zip import)
+        run: python3 tools/test_mods.py
       - name: Game-file links never change the player's files
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
@@ -529,8 +545,12 @@ jobs:
         run: python3 tools/test_cli.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
+      - name: Mods list (order, overlaps, emulator layouts, zip import)
+        run: python3 tools/test_mods.py
       - name: Game-file links never change the player's files
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)
@@ -656,10 +676,14 @@ jobs:
         run: python3 tools/test_cli.py
       - name: Power-up music regression tests
         run: python3 tools/test_powerup_music.py
+      - name: Arabic text regression tests
+        run: python3 tools/test_arabic.py
       - name: Settings regression tests
         run: python3 tools/test_settings.py
       - name: Game-files delete guard (links, outside the data folder)
         run: python3 tools/test_delete_guard.py
+      - name: Mods list (order, overlaps, emulator layouts, zip import)
+        run: python3 tools/test_mods.py
       - name: Game-file links never change the player's files
         run: python3 tools/test_game_file_links.py
       - name: Data folder move (cut off at every step)

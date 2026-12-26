@@ -483,7 +483,9 @@ public class ReTriActivity extends SDLActivity {
             Uri f = picks.get(n);
             String name = null;
             try (Cursor c = getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
+                // (by name: not every provider returns the columns in the order asked)
+                int k = c != null ? c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME) : -1;
+                if (k >= 0 && c.moveToFirst() && !c.isNull(k)) name = c.getString(k);
             } catch (Exception ignored) {
             }
             if (name == null || name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) name = "picked";

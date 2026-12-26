@@ -501,6 +501,7 @@ void texpatch_note_draw(int id) {
     if (r == R_FILE_BUTTON) g_screen_seen[2] = plat_now_ns();
 }
 int texpatch_title_screen(void) {
+    extern bool movie_title_playing(void);  // runtime/hle/movie.c
     uint64_t now = plat_now_ns(), recent = 300000000ull;  // (the render thread is a frame or two behind)
     if (game_other()) {  // EoW: not with a level loaded (the story's title card shows the same logo)
         extern int warp_other_in_play(void);  // runtime/hle/warp_other.c
@@ -509,6 +510,12 @@ int texpatch_title_screen(void) {
     }
     if (now - g_screen_seen[1] < recent) return 2;
     if (now - g_screen_seen[0] < recent) return 1;
+    // a mod's or a language pack's own logo isn't a known texture: the title's movie says it's up too, from 2 s in (the
+    // logo fades in about then; the game takes no press before)
+    static _Atomic uint64_t movie_since;
+    if (!movie_title_playing()) movie_since = 0;
+    else if (!movie_since) movie_since = now;
+    else if (now - movie_since > 2000000000ull) return 1;
     return 0;
 }
 

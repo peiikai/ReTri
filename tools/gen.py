@@ -721,6 +721,16 @@ def main():
                         'c->v[1] = rt_text_rate(LD32(c->x[19] + 0x100)); }'
                         f'  /* {a:#x}: ldp s2, s1, [x19, #0xfc] (a message pane\'s text step: Fast reads it larger) */')
             PATCHES[T['TEXT_STEP_SITE']] = _eow_text_step
+            # (right-to-left text, runtime/arabic.cpp) hooks in the font code: the text reader's `mov w0, w8`, and
+            # calls, each checked to be a `bl` of the function the runtime takes it for. This game's only hooks: rt_hook
+            # (runtime/hle/hooks.c) hands every site to arabic.cpp.
+            HOOKS[T['ARABIC_READ_SITE']] = (0x2a0803e0, (), 'Arabic: read')
+            for site, fn in (('GLYPH_SITE', 'CHAR_PRINT'), ('PRINT_SITE', 'PRINT_IMPL'),
+                             ('PRINT_LINES_SITE', 'PRINT_IMPL'), ('BEGIN_SITE', 'START_PRINT'),
+                             ('END_SITE', 'END_PRINT'), ('REGISTER_SITE', 'REGISTER_CHAR'),
+                             ('REGISTER_UTF8_SITE', 'REGISTER_CHAR'), ('BULK_SITE', 'REGISTER_BULK')):
+                a = T['ARABIC_' + site]
+                HOOKS[a] = (0x94000000 | (T['ARABIC_' + fn] - a) >> 2 & 0x3FFFFFF, (), f'Arabic: {fn}')
         if args.name == 'main' and os.environ.get('GEN_TRACE_STORE_OFF'):  # (debug) every `str xT, [xN, #off]` and
             # `stp` whose either slot is at one of these offsets (comma-separated): the runtime hears of it
             # (rt_trace_store: site, base, value) - finding where an object is registered

@@ -95,6 +95,7 @@ val prepareReTri by tasks.registering {
         "DejaVuSans-Bold.ttf" to "third_party/fonts/DejaVu/DejaVuSans-Bold.ttf",
         "DejaVu-LICENSE.txt" to "third_party/fonts/DejaVu/LICENSE",
         "miniz-LICENSE.txt" to "licenses/miniz.txt",  // (zip archives: Export / Import saves)
+        "yyjson-LICENSE.txt" to "licenses/yyjson.txt",  // (mods' mod.json)
         "icon.png" to "docs/icon/icon_1024.png",
         // (BSD 2-Clause: the licence text ships with the binaries)
         "libadrenotools-LICENSE.txt" to "android/deps/out/adrenotools/LICENSE",

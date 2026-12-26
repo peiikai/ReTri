@@ -37,6 +37,7 @@
 #include <strings.h>
 
 #include "../hle.h"
+#include "../font_cmap.h"
 #include "../paths.h"
 
 // macOS and Windows have system fonts known to work well (Hiragino / Yu Gothic): the OS's fonts first, untouched.
@@ -71,17 +72,19 @@ typedef struct { uint64_t addr, size; } Font;
 enum { F_STD, F_ZH_CN, F_ZH_CN_EXT, F_ZH_TW, F_KO, F_EXT, N_FONT_TYPES };
 static Font fonts[N_FONT_TYPES];
 
-static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static void put32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 
 static uint8_t *read_file(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    *len = (size_t)ftell(f);
+    // (not seekable or bigger than any font: refused. 256 MB: a system collection the chains name is up to about 70 MB
+    // (macOS's Songti, PingFang) and grows with OS versions; a language mod's own font has its own 32 MB cap)
+    long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (end < 0 || end > (256L << 20)) { fclose(f); return NULL; }
+    *len = (size_t)end;
     fseek(f, 0, SEEK_SET);
     uint8_t *p = malloc(*len + 4);
-    if (fread(p, 1, *len, f) != *len) { free(p); p = NULL; }
+    if (p && fread(p, 1, *len, f) != *len) { free(p); p = NULL; }
     fclose(f);
     return p;
 }
@@ -120,18 +123,21 @@ static size_t bfttf_decode(uint8_t *d, size_t len) {
 // .ttc -> face 0 as its own sfnt (table data copied, offsets rewritten)
 static uint8_t *ttc_face0(const uint8_t *f, size_t len, size_t *out_len) {
     if (len < 16 || memcmp(f, "ttcf", 4)) return NULL;
-    uint32_t o = be32(f + 12);
+    uint64_t o = be32(f + 12);  // (64 bits: o + 12 wrapped in 32 for an offset near 4 GB)
     if (o + 12 > len) return NULL;
     uint32_t nt = (uint32_t)f[o + 4] << 8 | f[o + 5];
-    size_t total = 12 + 16 * nt;
-    for (uint32_t i = 0; i < nt; i++) total += (be32(f + o + 12 + 16 * i + 12) + 3) & ~3u;
+    if (o + 12 + 16 * (uint64_t)nt > len) return NULL;  // (the table directory inside the file)
+    uint64_t total = 12 + 16 * (uint64_t)nt;
+    for (uint32_t i = 0; i < nt; i++) total += ((uint64_t)be32(f + o + 12 + 16 * i + 12) + 3) & ~3ull;
+    if (total > len + 16 * (uint64_t)nt + 12) return NULL;  // (tables bigger than the file: damaged)
     uint8_t *out = calloc(1, total);
+    if (!out) return NULL;
     memcpy(out, f + o, 12);
     size_t pos = 12 + 16 * nt;
     for (uint32_t i = 0; i < nt; i++) {
         const uint8_t *e = f + o + 12 + 16 * i;
         uint32_t off = be32(e + 8), n = be32(e + 12);
-        if ((size_t)off + n > len) { free(out); return NULL; }
+        if ((uint64_t)off + n > len || pos + n > total) { free(out); return NULL; }
         memcpy(out + 12 + 16 * i, e, 8);  // tag, checksum
         put32(out + 12 + 16 * i + 8, (uint32_t)pos);
         put32(out + 12 + 16 * i + 12, n);
@@ -141,51 +147,6 @@ static uint8_t *ttc_face0(const uint8_t *f, size_t len, size_t *out_len) {
     *out_len = total;
     return out;
 }
-
-// The glyph the font maps this character to, 0 for none (its cmap: format 4 or 12 subtables, Unicode encodings)
-static uint32_t font_glyph(const uint8_t *f, size_t len, uint32_t cp) {
-    if (len < 12) return 0;
-    uint32_t nt = (uint32_t)f[4] << 8 | f[5], cmap = 0, cmap_len = 0;
-    for (uint32_t i = 0; i < nt && 12 + 16 * (i + 1) <= len; i++)
-        if (!memcmp(f + 12 + 16 * i, "cmap", 4)) { cmap = be32(f + 12 + 16 * i + 8); cmap_len = be32(f + 12 + 16 * i + 12); }
-    if (!cmap || (size_t)cmap + cmap_len > len || cmap_len < 4) return 0;
-    const uint8_t *c = f + cmap, *end = f + cmap + cmap_len;
-    uint32_t ns = (uint32_t)c[2] << 8 | c[3];
-    for (uint32_t i = 0; i < ns && c + 4 + 8 * (i + 1) <= end; i++) {
-        uint32_t plat = (uint32_t)c[4 + 8 * i] << 8 | c[5 + 8 * i], enc = (uint32_t)c[6 + 8 * i] << 8 | c[7 + 8 * i];
-        if (!(plat == 0 || (plat == 3 && (enc == 1 || enc == 10)))) continue;  // (Unicode subtables only)
-        const uint8_t *t = c + be32(c + 8 + 8 * i);
-        if (t + 4 > end) continue;
-        uint32_t fmt = (uint32_t)t[0] << 8 | t[1];
-        if (fmt == 4 && cp <= 0xFFFF && t + 14 <= end) {
-            uint32_t segs = ((uint32_t)t[6] << 8 | t[7]) / 2;
-            const uint8_t *ends = t + 14, *starts = ends + 2 * segs + 2, *deltas = starts + 2 * segs, *ranges = deltas + 2 * segs;
-            if (ranges + 2 * segs > end) continue;
-            for (uint32_t k = 0; k < segs; k++) {
-                uint32_t e = (uint32_t)ends[2 * k] << 8 | ends[2 * k + 1], st = (uint32_t)starts[2 * k] << 8 | starts[2 * k + 1];
-                if (cp > e) continue;
-                if (cp < st) break;
-                uint32_t ro = (uint32_t)ranges[2 * k] << 8 | ranges[2 * k + 1], d = (uint32_t)deltas[2 * k] << 8 | deltas[2 * k + 1];
-                if (!ro) return (cp + d) & 0xFFFF;
-                const uint8_t *g = ranges + 2 * k + ro + 2 * (cp - st);
-                return g + 2 <= end ? (((uint32_t)g[0] << 8 | g[1]) + (g[0] | g[1] ? d : 0)) & 0xFFFF : 0;
-            }
-        } else if (fmt == 12 && t + 16 <= end) {
-            uint32_t ng = be32(t + 12);
-            for (uint32_t k = 0; k < ng && t + 16 + 12 * (k + 1) <= end; k++) {
-                const uint8_t *gr = t + 16 + 12 * k;
-                if (cp >= be32(gr) && cp <= be32(gr + 4)) return be32(gr + 8) + (cp - be32(gr));
-            }
-        }
-    }
-    return 0;
-}
-static bool font_has(const uint8_t *f, size_t len, uint32_t cp) { return font_glyph(f, len, cp) != 0; }
-
-// The characters the game counts on in every font it's given: a space and "□" (U+25A1), its box for a missing
-// character - it looks the box's glyph up at startup without checking for none, and crashed on a PC whose Yu Gothic
-// lacked it (issue #45). A substitute without them is passed over for the next one.
-static bool font_usable(const uint8_t *f, size_t len) { return font_has(f, len, 0x20) && font_has(f, len, 0x25A1); }
 
 // The game's font engine sizes a font by its OS/2 usWinAscent + usWinDescent: 1.5 em for the console's UD Shin Go
 // (1158 + 378 of 1024 units) against the usual 1.0 em, so a substitute draws about 1.5x too large. Give it the console
@@ -540,6 +501,20 @@ static void load_fonts(void) {
             fclose(f);
     }
     char bundled[1100];
+    // a language mod's font (runtime/mods_language.cpp): Standard, the game's text, in any language, checked as the
+    // OS's fonts are (font_usable: a space and U+25A1, issue #45). Its language's own font type too when that's
+    // Chinese or Korean: the game draws those languages' text with it, not Standard
+    extern char g_game_font[1100];
+    if (!env && g_game_font[0]) {
+        int own = !strcmp(lang, "zh-Hans") ? F_ZH_CN : !strcmp(lang, "zh-Hant") ? F_ZH_TW : !strcmp(lang, "ko") ? F_KO : -1;
+        if (!load_one_checked(g_game_font, &fonts[F_STD], true))
+            LOG("[pl] the language mod's font %s isn't one the game can use, using the normal fonts\n", g_game_font);
+        else {
+            LOG("[pl] Standard: the language mod's font %s\n", g_game_font);
+            if (own >= 0 && load_one_checked(g_game_font, &fonts[own], true))
+                LOG("[pl] %s: the language mod's font too\n", own == F_KO ? "Korean" : "Chinese");
+        }
+    }
     for (int t = 0; t < N_FONT_TYPES; t++) {
         if (env && !load_one(env, &fonts[t])) {
             LOG("[pl] LARECOMP_FONT %s: not a font the game can use, using the normal fonts\n", env);
