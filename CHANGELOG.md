@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Android and Linux: some models no longer draw with wrong colours or stray triangles on graphics drivers that
+  allow only 16 vertex input bindings, such as MaliSX2 on Mali phones.
 - Android, iPhone, iPad and Linux: Korean text no longer shows boxes or question marks when no Switch font was
   imported, in the game and in the menus. ReTri now ships a Korean font for them. On Android the menus in
   Chinese also no longer show question marks.
