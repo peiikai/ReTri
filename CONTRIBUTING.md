@@ -139,7 +139,8 @@ None of these need game files unless they say so. CI runs most of them on every 
 - Shaders: `tools/test_translate.sh` and `tools/test_vk_pipelines.sh` ([docs/BUILD-windows.md](docs/BUILD-windows.md)).
 - Android drivers below Vulkan 1.3, without a GPU (build lines at their tops, they need the Vulkan headers):
   `tools/test_vk_compat.c` checks which drivers the Android build accepts, `tools/test_vk_sync1.c` what reaches a driver
-  without synchronization2, `tools/test_vk_fixed_state.c` what a pipeline gets without extended dynamic state.
+  without synchronization2, `tools/test_vk_fixed_state.c` what a pipeline gets without extended dynamic state,
+  `tools/test_vk_render_pass.c` the render passes and framebuffers made without dynamic rendering.
 
 ## The game code generator
 
