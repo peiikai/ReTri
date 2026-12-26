@@ -68,6 +68,10 @@ static void test_font() {
     assert(missing(text, "not a font") == with(basic, forms) && missing(text, "") == with(basic, forms));
     assert(missing({}, font({})) == basic);
 
+    // A new page and a choice end the word: "ى" before one is final, not joined to the letter after it
+    for (const std::string &tag : {std::string("\x0E\0\0\4\0\0\0", 7), std::string("\x0E\1\0\x10\0\2\0\xD8\xA8", 9)})
+        assert(missing({utf8(u"\u0628\u0649") + tag + utf8(u"\u0628\u062A")}, font(basic)) == (Chars{0xFE91, 0xFEF0, 0xFE96}));
+
     // Text that is already shaped, in reading order: the same forms
     assert(missing(messages({u"\uFE91\uFEF4\uFE96"}), font(basic)) == (Chars{0xFE91, 0xFEF4, 0xFE96}));
 

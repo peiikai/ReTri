@@ -15,6 +15,9 @@ std::vector<u16> reader_text(const std::string &raw) {
     auto at = [&](size_t i) -> u32 { return i < raw.size() ? (u8)raw[i] : 0; };
     for (size_t i = 0; u32 b = at(i);) {
         if (b == 0x0E) {
+            // (0.4 starts a new page, 1.16 a choice: a new piece of text, so nothing joins across them)
+            u32 group = at(i + 1) | at(i + 2) << 8, type = at(i + 3) | at(i + 4) << 8;
+            if ((group == 0 && type == 4) || (group == 1 && type == 16)) out.push_back('\n');
             i += 7 + (at(i + 5) | at(i + 6) << 8);
         } else if (b == 0x0F) {
             i += 5;
