@@ -615,8 +615,13 @@ const char *plat_symbol(uint64_t pc, uint64_t *offset) {
 #ifdef __ANDROID__
 #include "android_storage.h"
 bool rt_fatal_is_driver(void);  // runtime/crash_explain.c
+void vk_android_start_ok(const char *why);  // runtime/nvn/vulkan/android_driver.c
 #endif
 void plat_fatal_notice(void) {
+#ifdef __ANDROID__
+    // (not a silent end: android_driver.c; before the drain, so its line reaches the log file)
+    vk_android_start_ok("an error with its own message");
+#endif
     session_log_tee_drain(false);
     char text[1600];
     rt_crash_explain(text, sizeof text, g_log_path);
