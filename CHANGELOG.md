@@ -40,7 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   move. Quitting during a data folder move waits for it, and a second quit exits at once.
 - Windows: ReTri no longer closes by itself when a folder it reads holds a file or folder with a very long name in
   Japanese, Chinese or Korean (about 87 characters or more), such as the folder picked for the game files.
-- Android 11: ReTri starts. Before, the app closed as it opened.
+- Android 11: ReTri no longer closes as soon as it opens. Some graphics drivers can still stop it from starting.
 - Android: when a graphics driver package closes ReTri right as it starts, the next start asks which driver to use, so
   the app no longer closes on every start.
 - Android: the open field runs faster, by about 3 to 5 fps on the devices we tried. The game no longer waits for the
