@@ -4,7 +4,7 @@
 # changing tags, file names or which files a release carries. Needs git tags, clang++ and the network (or a saved
 # releases JSON: tools/test_update_paths.py releases.json). The repo is private for now: the live list needs
 # GH_TOKEN (or `gh auth login`); without it the planned releases are checked on an empty list.
-# Exits 1 when this build (the working tree) would take a wrong path in a planned scenario.
+# Exits 1 when this build (the working tree) or a shipped one would take a wrong path in a planned scenario.
 # Run from the repo root: python3 tools/test_update_paths.py
 import copy, json, os, re, subprocess, sys, tempfile, urllib.request
 
@@ -59,9 +59,15 @@ Q = lambda s: f'"{s}"'
 # ReTri's platforms (runtime/ui/launcher.mm LARECOMP_PLATFORM; the release files: ReTri-<version>-<platform>.<ext>)
 PLATS = ['macOS.dmg', 'windows-x64.zip', 'windows-arm64.zip', 'linux-x64.AppImage', 'linux-arm64.AppImage',
          'android.apk', 'iOS.laskit']
-# Every shipped build: name -> (its tag, defines). None yet; add each release here once it's tagged (vX.Y.Z), with
-# the defines its builds had that differ by platform.
+# Every shipped build: name -> (its tag, defines). Add each release here once it's tagged (vX.Y.Z), with the defines
+# its builds had that differ by platform.
+SHIPPED = ['v0.1.0', 'v0.1.1', 'v0.1.2', 'v0.2.0', 'v0.2.1', 'v0.2.2']
 BUILDS = {}
+for t in SHIPPED:
+    for p in ('macOS', 'windows-x64', 'linux-x64'):  # (what releases ship: release.yml's RELEASE)
+        BUILDS[f'{t} {p}'] = (t, {'LARECOMP_PLATFORM': Q(p), 'LARECOMP_FILE_PLATFORM': Q(p),
+                                  'LARECOMP_EXPERIMENTAL_UNTIL': '""', 'LARECOMP_EXPERIMENTAL_STAMP': '0LL',
+                                  'LARECOMP_NIGHTLY_STAMP': '0LL'})
 HERE = 'WORKTREE'  # (this build: the working tree's launcher.mm and update_tags.h)
 for p in ('macOS', 'windows-x64', 'linux-x64', 'android'):
     BUILDS[f'this build {p}'] = (HERE, {'LARECOMP_PLATFORM': Q(p), 'LARECOMP_FILE_PLATFORM': Q(p),
@@ -110,9 +116,14 @@ def main():
         print(f'== {sn}')
         for n, exe in exes.items():
             got = subprocess.run([exe, fn], capture_output=True, text=True).stdout.strip()
-            ok = want is None or not n.startswith('this build') or got == want
+            if n.startswith('this build'):
+                exp = want
+            else:  # (a shipped build older than this one is offered this one, and what comes after it)
+                exp = version if sn.endswith('(this one)') and n.split()[0] != version else \
+                    want if want != '-' else None
+            ok = exp is None or got == exp
             bad += not ok
-            print(f'   {n:40s} -> {got}{"" if ok else f"   WRONG, expected {want}"}')
+            print(f'   {n:40s} -> {got}{"" if ok else f"   WRONG, expected {exp}"}')
     print('all as expected' if not bad else f'{bad} wrong')
     return 1 if bad else 0
 

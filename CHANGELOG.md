@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-28
+
 ### Fixed
 - Android and Linux: some models no longer draw with wrong colours or stray triangles on graphics drivers that
   allow only 16 vertex input bindings, such as MaliSX2 on Mali phones.
@@ -20,8 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   place with many new textures loads, such as at some statues (#274).
 - Dark bands no longer cross the picture in some lit rooms when the game draws at a low resolution, such as in a
   very small window.
-- Less stutter the first time some places and effects show: 509 more shader variants are prepared on the start
-  screen.
+- Less stutter the first time some places and effects show: 621 more shader variants are prepared on the start
+  screen, 103 of them only on Arm and Qualcomm graphics.
 - Android, iPhone and iPad: in Swordfighter Form the on-screen Y, X and A buttons show the sword, bow and bombs the
   HUD shows, instead of the wrong icons (#278).
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
@@ -32,13 +34,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Italian, Spanish, Dutch and Portuguese the text is no longer about 10% wider than on the console, so long lines
   fit their boxes again instead of running over or breaking mid-word.
 - Windows (Intel and AMD graphics): the game uses up to about 1.7 GB less memory. It no longer reserves memory for
-  all of its heap at once, which on PCs with a small page file could run Windows out of memory after a few hours
-  and stop the game with a "device lost" error (#244).
+  all of its heap at once, which on PCs with a small page file could run Windows out of memory.
 - Update is safer: a second copy of ReTri started during an update leaves it alone, an update stopped part-way is
   finished or undone at the next start, Update stays off until then, and on macOS an update waits for a data folder
   move. Quitting during a data folder move waits for it, and a second quit exits at once.
 - Windows: ReTri no longer closes by itself when a folder it reads holds a file or folder with a very long name in
   Japanese, Chinese or Korean (about 87 characters or more), such as the folder picked for the game files.
+- Android 11: ReTri no longer closes as soon as it opens. Some graphics drivers can still stop it from starting.
+- Android: when a graphics driver package closes ReTri right as it starts, the next start asks which driver to use, so
+  the app no longer closes on every start.
+- Android: the open field runs faster, by about 3 to 5 fps on the devices we tried. The game no longer waits for the
+  graphics chip in the middle of each frame. The first time a device shows some places, it builds a few more shaders.
+- Android, with a Turnip driver: the processor and the graphics chip no longer take turns, which cost speed and could
+  hold the game near 30 fps.
+- Windows, Linux and Android: the bar for preparing shaders moves from the start instead of sitting at 0%, and Skip no
+  longer leaves a long black screen (#334).
+- Windows, Linux and Android: a rare timing problem can no longer put old data back over the game's memory.
+- Android, iPhone and iPad: the Touch tab is translated in every menu language.
+- Changing the menu language no longer shows question marks for a moment.
+- Reset to vanilla also turns off Remove tilt-shift blur.
 
 ## [0.2.2] - 2026-12-11
 
