@@ -49,7 +49,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   hold the game near 30 fps.
 - Windows, Linux and Android: the bar for preparing shaders moves from the start instead of sitting at 0%, and Skip no
   longer leaves a long black screen (#334).
-- Windows, Linux and Android: a rare timing problem could put old data back over the game's memory.
+- Windows, Linux and Android: a rare timing problem can no longer put old data back over the game's memory.
 - Android, iPhone and iPad: the Touch tab is translated in every menu language.
 - Changing the menu language no longer shows question marks for a moment.
 - Reset to vanilla also turns off Remove tilt-shift blur.
