@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-28
+
 ### Fixed
 - Android and Linux: some models no longer draw with wrong colours or stray triangles on graphics drivers that
   allow only 16 vertex input bindings, such as MaliSX2 on Mali phones.
@@ -39,6 +41,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   move. Quitting during a data folder move waits for it, and a second quit exits at once.
 - Windows: ReTri no longer closes by itself when a folder it reads holds a file or folder with a very long name in
   Japanese, Chinese or Korean (about 87 characters or more), such as the folder picked for the game files.
+- Android 11: ReTri starts. Before, the app closed as it opened.
+- Android: when a graphics driver package closes ReTri right as it starts, the next start asks which driver to use, so
+  the app no longer closes on every start.
+- Android: the open field runs faster, by about 3 to 5 fps on the devices we tried. The game no longer waits for the
+  graphics chip in the middle of each frame. The first time a device shows some places, it builds a few more shaders.
+- Android, with a Turnip driver: the processor and the graphics chip no longer take turns, which cost speed and could
+  hold the game near 30 fps.
+- Windows, Linux and Android: the bar for preparing shaders moves from the start instead of sitting at 0%, and Skip no
+  longer leaves a long black screen (#334).
+- Windows, Linux and Android: a rare timing problem could put old data back over the game's memory.
+- Android, iPhone and iPad: the Touch tab is translated in every menu language.
+- Changing the menu language no longer shows question marks for a moment.
+- Reset to vanilla also turns off Remove tilt-shift blur.
 
 ## [0.2.2] - 2026-12-11
 
