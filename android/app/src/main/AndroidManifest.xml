@@ -14,6 +14,8 @@
     <!-- the game kept alive (paused) while another app is in front: PlayService -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- the phone kept awake while the setup or a shader preparation runs with the screen off: PlayService -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:label="ReTri"
