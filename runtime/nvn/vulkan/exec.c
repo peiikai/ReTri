@@ -568,7 +568,7 @@ static struct { char what[112]; uint64_t ns, frame; uint32_t draw0; } bc_ops[BC_
 static struct { NvnShaderStage vs, fs; uint32_t count, inst; } bc_drawn[BC_DRAWS];  // (hashed when dumped, not per draw)
 static void bc_init(void) {
     const char *e = getenv("LARECOMP_VK_BREADCRUMBS");
-    bc_level = e ? atoi(e) : 0;
+    bc_level = e ? atoi(e) : 16;  // (test-244-markers: on)
     if (bc_level <= 0) { bc_level = 0; return; }
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 512, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST, .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
