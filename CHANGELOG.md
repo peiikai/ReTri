@@ -22,8 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   place with many new textures loads, such as at some statues (#274).
 - Dark bands no longer cross the picture in some lit rooms when the game draws at a low resolution, such as in a
   very small window.
-- Less stutter the first time some places and effects show: 509 more shader variants are prepared on the start
-  screen.
+- Less stutter the first time some places and effects show: 621 more shader variants are prepared on the start
+  screen, 103 of them only on Arm and Qualcomm graphics.
 - Android, iPhone and iPad: in Swordfighter Form the on-screen Y, X and A buttons show the sword, bow and bombs the
   HUD shows, instead of the wrong icons (#278).
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
