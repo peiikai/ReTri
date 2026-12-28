@@ -2487,10 +2487,13 @@ static bool glsl_early_tests(const Ctx *c) {
 // takes up to 16 words from push offset 0, the fragment shader the rest of the 64 (PanVK's 256 bytes) after it: the
 // caller sets maxwell_push_base / maxwell_push_cap around each translation.
 uint32_t maxwell_push_base, maxwell_push_cap = 64;
-static void push_promote(Ctx *c, Str *body) {
+bool maxwell_push_on(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("LARECOMP_VK_PUSH_CB"); on = e ? atoi(e) != 0 : maxwell_glsl_push; }
-    if (!on || (c->key && c->key->no_push) || (c->stage != STAGE_FRAGMENT && c->stage != STAGE_VERTEX) || !body->buf ||
+    return on;
+}
+static void push_promote(Ctx *c, Str *body) {
+    if (!maxwell_push_on() || (c->key && c->key->no_push) || (c->stage != STAGE_FRAGMENT && c->stage != STAGE_VERTEX) || !body->buf ||
         (maxwell_gmem_lazy && c->info->uses_gmem)) return;
     // LARECOMP_VK_PUSH_VS=0: none in vertex shaders (an A/B of the vertex words: the fragment budget stays 48 words)
     static int vs_on = -1;

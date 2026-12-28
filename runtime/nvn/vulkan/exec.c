@@ -1550,7 +1550,7 @@ void vk_exec_init(void) {
     // instructions). LARECOMP_VK_INLINE_C1 / LARECOMP_VK_PUSH_CB =1 / =0 override.
     maxwell_glsl_push = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143;  // (Arm, Qualcomm)
     const char *pe = getenv("LARECOMP_VK_PUSH_CB");
-    LOG("[vk] constant-buffer push constants %s (%s)\n", (pe ? atoi(pe) != 0 : maxwell_glsl_push) ? "on" : "off",
+    LOG("[vk] constant-buffer push constants %s (%s)\n", maxwell_push_on() ? "on" : "off",
         pe ? "LARECOMP_VK_PUSH_CB" : "default for this GPU");
     {   // fragment quad xor shuffles through derivatives (shader.h maxwell_glsl_quad_deriv) where the driver has no subgroup
         // operations in fragment shaders: Turnip on Adreno 6xx lists compute only, and the shaders' subgroupShuffleXor
@@ -7036,6 +7036,10 @@ static void prep_pipeline(void *arg) {
     if (g_vk.gpl_probe) gpl_probe_note(a->pp);
     free(a);
 }
+
+// (push_split's variant: only draws whose programs have promoted words take it)
+static bool push_split_on(void);
+bool renderer_prepare_uses(const ShaderRec *r) { return !(r->flags & SR_NO_PUSH) || (maxwell_push_on() && push_split_on()); }
 
 bool renderer_prepare(const ShaderRec *r, const ShaderBlob *vsb, const ShaderBlob *fsb) {
     if (r->kind == 'C') {
