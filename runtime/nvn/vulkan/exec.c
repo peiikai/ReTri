@@ -545,7 +545,107 @@ static void dl_note(const char *fmt, ...) {
     va_end(ap);
 }
 void vk_dl_note_upload(void *img, uint32_t w, uint32_t h, uint32_t lv) { dl_note("  upload %p %ux%u lv%u", img, w, h, lv); }
+// ---- GPU breadcrumbs (LARECOMP_VK_BREADCRUMBS=<n>, off by default)
+// A GPU hang ends in "device lost" with no fault address (#244: Iris Xe, the pause menu), and the operations above say
+// what the CPU queued, not what the GPU was on. Each marked operation (pass, dispatch, texture copy, present pass,
+// submission end) gets a number, and before it the GPU writes that number into host memory twice: right away
+// (bc_ptr[0]: about how far it got) and once everything before it has finished (bc_ptr[BC_DONE]). After a device loss
+// the operation numbered bc_ptr[BC_DONE] is the oldest one not known to have finished. Buffer fills with barriers, so
+// this works on every driver (LAS Recomp's #1014 build used VK_AMD_buffer_marker), but only outside render passes:
+// <n> above 1 also ends and resumes a pass every <n> draws, which narrows a long pass (the menu: ~690 draws in 7
+// passes) to <n> draws, and the draws of the unfinished stretch are listed with their shaders.
+#define BC_DONE 64           // (a cache line of its own)
+#define BC_OPS 4096u
+#define BC_DRAWS 8192u
+static int bc_level = -1;    // 0 off, 1 passes, n > 1 also every n draws
+static VkBuffer bc_buf;
+static VmaAllocation bc_mem;
+static volatile uint32_t *bc_ptr;
+static uint32_t bc_n, bc_ndraw, bc_pass_draws;  // (the translating thread's)
+static uint64_t bc_dump_at;  // LARECOMP_VK_BC_DUMP_AT=<frame>: the dump once at that frame, without a loss (a check of it)
+static bool bc_resume;       // begin_pass resumes the split pass: not one of the game's passes
+static struct { char what[112]; uint64_t ns, frame; uint32_t draw0; } bc_ops[BC_OPS];
+static struct { NvnShaderStage vs, fs; uint32_t count, inst; } bc_drawn[BC_DRAWS];  // (hashed when dumped, not per draw)
+static void bc_init(void) {
+    const char *e = getenv("LARECOMP_VK_BREADCRUMBS");
+    bc_level = e ? atoi(e) : 0;
+    if (bc_level <= 0) { bc_level = 0; return; }
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 512, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST, .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                  .flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT};
+    VmaAllocationInfo info;
+    if (vmaCreateBuffer(g_vk.vma, &bi, &ai, &bc_buf, &bc_mem, &info) != VK_SUCCESS || !info.pMappedData) {
+        LOG("[vk] GPU breadcrumbs: off (no host-visible buffer)\n");
+        bc_level = 0;
+        return;
+    }
+    const char *da = getenv("LARECOMP_VK_BC_DUMP_AT");
+    if (da) bc_dump_at = strtoull(da, NULL, 10);
+    bc_ptr = info.pMappedData;
+    bc_ptr[0] = bc_ptr[BC_DONE] = 0;
+    LOG("[vk] GPU breadcrumbs: passes, dispatches and copies");
+    if (bc_level > 1) LOG(", passes split every %d draws", bc_level);
+    LOG(" (LARECOMP_VK_BREADCRUMBS)\n");
+}
+uint64_t renderer_exec_frame(void);
+static void bc_dump(void);
+// Outside a render pass only.
+void vk_bc_mark(VkCommandBuffer cb, const char *fmt, ...) {
+    if (bc_level <= 0) return;
+    if (bc_dump_at && renderer_exec_frame() >= bc_dump_at) { bc_dump_at = 0; bc_dump(); }
+    uint32_t id = ++bc_n, i = id % BC_OPS;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(bc_ops[i].what, sizeof bc_ops[i].what, fmt, ap);
+    va_end(ap);
+    bc_ops[i].ns = SDL_GetTicksNS();
+    bc_ops[i].frame = renderer_exec_frame();
+    bc_ops[i].draw0 = bc_ndraw;
+    bc_pass_draws = 0;
+    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                           .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT, .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                           .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+    rec_CmdFillBuffer(cb, bc_buf, 0, 4, id);
+    rec_CmdPipelineBarrier2(cb, &di);
+    rec_CmdFillBuffer(cb, bc_buf, BC_DONE * 4, 4, id);
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    rec_CmdPipelineBarrier2(cb, &di);
+}
+static void bc_draw(const NvnShaderStage *vs, const NvnShaderStage *fs, uint32_t count, uint32_t inst) {
+    if (bc_level <= 0) return;
+    uint32_t i = bc_ndraw++ % BC_DRAWS;
+    bc_drawn[i].vs = *vs, bc_drawn[i].fs = *fs, bc_drawn[i].count = count, bc_drawn[i].inst = inst;
+    bc_pass_draws++;
+}
+static void bc_dump(void) {
+    if (!bc_ptr) return;
+    uint32_t reached = bc_ptr[0], done = bc_ptr[BC_DONE], n = bc_n;  // (the translating thread may still add a few)
+    LOG("[vk] GPU breadcrumbs: %u operations queued, the GPU reached #%u, everything before #%u finished\n", n, reached, done);
+    if (!done || n - done >= BC_OPS - 64) { LOG("[vk]   (the operations from then are no longer kept)\n"); return; }
+    uint64_t now = SDL_GetTicksNS();
+    uint32_t hi = done + 16 < n ? done + 16 : n;
+    for (uint32_t id = done > 12 ? done - 12 : 1; id <= hi; id++) {
+        uint32_t i = id % BC_OPS, d0 = bc_ops[i].draw0, d1 = id < n ? bc_ops[(id + 1) % BC_OPS].draw0 : bc_ndraw;
+        LOG("[vk]   %s #%u %s, %u draws (frame %llu, queued %llu ms ago)\n", id < done ? "finished  " : id == done ? "UNFINISHED" :
+            id <= reached ? "reached   " : "queued    ", id, bc_ops[i].what, d1 - d0, (unsigned long long)bc_ops[i].frame,
+            (unsigned long long)((now - bc_ops[i].ns) / 1000000));
+        if (id < done || id > done + 1 || bc_ndraw - d0 >= BC_DRAWS) continue;
+        for (uint32_t d = d0; d != d1 && d - d0 < 64; d++) {
+            uint32_t k = d % BC_DRAWS;
+            LOG("[vk]       draw %u: vs %016llx fs %016llx, %u x %u\n", d - d0, (unsigned long long)shader_stage_hash(&bc_drawn[k].vs),
+                (unsigned long long)shader_stage_hash(&bc_drawn[k].fs), bc_drawn[k].count, bc_drawn[k].inst);
+        }
+    }
+}
 void vk_devlost_dump(void) {
+    static atomic_int once;
+    if (atomic_fetch_add(&once, 1)) return;  // (the game's thread and the render thread can both find the device lost)
+    bc_dump();
+    vk_log_memory("device lost");
     if (!dl_on) return;
     LOG("[vk] last GPU operations before the device loss (oldest first):\n");
     for (unsigned i = dl_n > 64 ? dl_n - 64 : 0; i < dl_n; i++) LOG("[vk]   %s\n", dl_ring[i & 63]);
@@ -615,6 +715,7 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal, VkCommandBuffer extra
     s->ts_skip = wait != VK_NULL_HANDLE;
     s->ts_interp = g_interp_replaying || vk_ip_mid;
     if (s->ts_win && !s->ts_skip) s->ts_win = false;  // (not the window image's after all: counted as game work)
+    vk_bc_mark(s->main, "end of submission %llu", (unsigned long long)submit_seq + 1);
     if (s->ts) rec_CmdWriteTimestamp2(s->main, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, prof_qp, (uint32_t)cur_sub * 3 + 1);
     rec_EndCommandBuffer(s->main);
     cbs[n++] = (VkCommandBufferSubmitInfo){.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->main};
@@ -1511,6 +1612,7 @@ void vk_exec_init(void) {
         if (vkCreateQueryPool(g_vk.dev, &qi, NULL, &prof_qp) != VK_SUCCESS) prof_qp = VK_NULL_HANDLE;
     }
     gpu_timer_on = prof_qp != VK_NULL_HANDLE;
+    bc_init();
     LOG("[vk] GPU timer %s (dynamic resolution goes by %s)\n", gpu_timer_on ? "on" : "off", gpu_timer_on ? "GPU time" : "frame times");
     st_defaults();
     // The heap's chunk / lazy decision now, on this thread, before the render thread and the build workers exist:
@@ -1791,7 +1893,7 @@ static void begin_pass(void) {
             if (!logged) { logged = true; LOG("[vk] submission chunks off: the guest heap is one userptr import (AMD)\n"); }
             c = 0;
         }
-        if (c > 0 && ++passes_in_sub >= c) {
+        if (c > 0 && !bc_resume && ++passes_in_sub >= c) {
             uint64_t was = vk_pending_seq();
             renderer_submit();
             gwc_carry(was);  // (the draw opening this pass binds the copies it was checked against)
@@ -1805,6 +1907,8 @@ static void begin_pass(void) {
         NvnTexture *t0n = st.rt.ncolor ? st.rt.color[0] : NULL;
         dl_note("pass %d color %ux%u fmt %#x depth %p", st.rt.ncolor, t0n ? t0n->width : 0, t0n ? t0n->height : 0, t0n ? t0n->format : 0,
                 (void *)st.rt.depth);
+        vk_bc_mark(cb, "%s: %d color %ux%u fmt %#x, depth %s", bc_resume ? "pass resumed" : "pass", st.rt.ncolor, t0n ? t0n->width : 0,
+                   t0n ? t0n->height : 0, t0n ? t0n->format : 0, st.rt.depth ? "yes" : "no");
     }
     if (g_gpuprof_frame) {
         NvnTexture *t0 = st.rt.ncolor ? st.rt.color[0] : NULL;
@@ -7551,6 +7655,7 @@ static void dispatch_compute(uint32_t gx, uint32_t gy, uint32_t gz) {
     gp_mark(cb, "dispatch %ux%ux%u (local %ux%ux%u) cs %llx gmem %d", gx, gy, gz, cp->local[0], cp->local[1], cp->local[2],
             (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
     dl_note("dispatch %ux%ux%u cs %llx gmem %d", gx, gy, gz, (unsigned long long)st.program->stages[5].code_addr, cp->si->uses_gmem);
+    if (bc_level > 0) vk_bc_mark(cb, "dispatch %ux%ux%u cs %016llx", gx, gy, gz, (unsigned long long)shader_stage_hash(&st.program->stages[5]));
     nfeedback = 0;
     if (ct_on()) {
         LOG("[ct] dispatch cs %llx %ux%ux%u | tex", (unsigned long long)st.program->stages[5].code_addr, gx, gy, gz);
@@ -8188,7 +8293,9 @@ static void draw_(CmdRec *r, bool indexed) {
     snap_reason = "draw-colorwrite";
     for (int i = 0; i < st.rt.ncolor; i++)
         if (st.rt.color[i] && ((st.channel_mask >> (i * 4)) & 0xF)) snapshots_invalidate(st.rt.color[i]);
+    if (bc_level > 1 && in_pass && !st.rt_dirty && bc_pass_draws >= (uint32_t)bc_level) st.rt_dirty = bc_resume = true;
     begin_pass();
+    bc_resume = false;
     VkCommandBuffer cb = vk_cmd();
 
     uint32_t mode = (uint32_t)r->x[0];
@@ -8667,6 +8774,7 @@ static void draw_(CmdRec *r, bool indexed) {
         else { w[0] = icount, w[2] = 0, w[3] = (uint32_t)base_vertex, w[4] = base_inst; rec_CmdDrawIndexedIndirect(cb, ind_buf, off); }
     } else if (!use_index) rec_CmdDraw(cb, count, inst, first, base_inst);
     else rec_CmdDrawIndexed(cb, icount, inst, 0, base_vertex, base_inst);
+    if (bc_level > 0) bc_draw(&st.program->stages[0], &st.program->stages[1], use_index ? icount : count, inst);
     stat_draws++;
     cum_draws++;
     if (g_gpuprof_frame && gp_n) {
@@ -8951,6 +9059,7 @@ static void copy_texture(const TexRefRec *src, const TexRefRec *dst, uint64_t fl
     gp_mark(vk_cmd(), "copy texture %ux%u -> %ux%u", st_->width, st_->height, dt->width, dt->height);
     dl_note("copy texture %ux%u f%#x -> %ux%u f%#x (%p -> %p)", st_->width, st_->height, st_->format, dt->width, dt->height,
             dt->format, (void *)st_, (void *)dt);
+    vk_bc_mark(vk_cmd(), "copy texture %ux%u fmt %#x -> %ux%u fmt %#x", st_->width, st_->height, st_->format, dt->width, dt->height, dt->format);
     TexBackend *s = vk_tex(st_, false), *d = vk_tex(dt, true);
     renderer_mark_gpu_owned(dt);
     if (renderer_texture_presented(dt) && st_->width == dt->width && st_->height == dt->height) renderer_texture_mark_presented(st_);
@@ -9160,6 +9269,7 @@ void vk_convert_nv12(TexBackend *b, const void *nv12, uint32_t w, uint32_t h, ui
                                     .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {rw, rh}}, .layerCount = 1,
                           .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    vk_bc_mark(cb, "movie frame");
     rec_CmdBeginRendering(cb, &ri);
     rec_CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipes[bgra]);
     rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, NULL);
@@ -9421,6 +9531,7 @@ static void post_pass_ex(VkCommandBuffer cb, const char *fs, const VkImageView *
         sa.storeOp = kind == 1 ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         ri.pStencilAttachment = &sa;
     }
+    vk_bc_mark(cb, "post pass (upscale / anti-aliasing)");
     rec_CmdBeginRendering(cb, &ri);
     VkDescriptorSet ds = vk_alloc_set(post_set_layout);
     VkDescriptorImageInfo ii[3];
@@ -9519,6 +9630,7 @@ static bool depth_upsample_draw(VkCommandBuffer cb, TexBackend *s, TexBackend *d
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{dx, dy}, {(uint32_t)dw, (uint32_t)dh}},
                           .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &ca, .pDepthAttachment = &da,
                           .pStencilAttachment = sten ? &da : NULL};
+    vk_bc_mark(cb, "depth upsample");
     rec_CmdBeginRendering(cb, &ri);
     VkDescriptorSet set = vk_alloc_set(post_set_layout);
     VkDescriptorImageInfo ii = {vk_default_sampler(false), src, VK_IMAGE_LAYOUT_GENERAL};
@@ -9685,6 +9797,7 @@ void renderer_save_texture_tex(TexBackend *b, const char *path) {
                                     .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1,
                           .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    vk_bc_mark(cb, "post pass");
     rec_CmdBeginRendering(cb, &ri);
     VkPipeline p = present_pipeline(VK_FORMAT_R8G8B8A8_UNORM);
     VkDescriptorSet ds = vk_alloc_set(present_set_layout);

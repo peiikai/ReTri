@@ -24,6 +24,7 @@
 #include "../maxwell/shader.h"
 
 void vk_device_fault_report(void);
+void vk_bc_mark(VkCommandBuffer cb, const char *fmt, ...);  // (a GPU breadcrumb before an operation: exec.c bc_init)
 #ifdef __ANDROID__
 void vk_android_load(void);  // android_driver.c: the Vulkan driver (a custom one through libadrenotools, or the system's)
 void vk_android_start_ok(const char *why);  // android_driver.c: no silent end of the driver package's start (the start check)

@@ -341,6 +341,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_GPUPROF_AT` | `frame,frame,...` | Log a GPU pass profile of those frames. |
 | `LARECOMP_LOG_SKIPS` | 0 / 1 | Log skipped draws and dispatches and why. |
 | `LARECOMP_VK_DEVLOST_TRACE` | 0 / 1 | Log the steps before a device lost. |
+| `LARECOMP_VK_BREADCRUMBS` | 0 / 1 / n | GPU markers: after a device lost, log the pass, dispatch or copy the GPU had not finished. 1: at each of them; n above 1: passes are also split every n draws, and the unfinished draws are listed with their shaders. Off by default. `LARECOMP_VK_BC_DUMP_AT=<frame>` logs the same list once at that frame. |
 | `LARECOMP_WRITE_TRACKING` | 0 | Linux: turn off write tracking of guest memory. |
 
 ## Frame pacing and performance

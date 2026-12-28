@@ -651,7 +651,7 @@ static void present_run(const void *p) {
     else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
         static int n;
         if (n++ < 10) LOG("[vk] present failed: %d\n", r);
-        if (r == VK_ERROR_DEVICE_LOST) { vk_device_fault_report(); FATAL("vkQueuePresentKHR: device lost\n"); }
+        if (r == VK_ERROR_DEVICE_LOST) { extern void vk_devlost_dump(void); vk_devlost_dump(); vk_device_fault_report(); FATAL("vkQueuePresentKHR: device lost\n"); }
     }
     atomic_fetch_add_explicit(&presents_done, 1, memory_order_release);
     if (on > 0) {
@@ -686,6 +686,10 @@ bool rec_present_recreate(void) { return atomic_exchange_explicit(&present_recre
 CMD_ARGS(CmdDispatch, uint32_t x, y, z;)
 static void CmdDispatch_run(const void *p) { const CmdDispatchArgs *a = p; vkCmdDispatch(a->cb, a->x, a->y, a->z); }
 void rec_CmdDispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) { CMD_QUEUE(CmdDispatch, cb, x, y, z); }
+
+CMD_ARGS(CmdFillBuffer, VkBuffer buf; VkDeviceSize off, size; uint32_t value;)
+static void CmdFillBuffer_run(const void *p) { const CmdFillBufferArgs *a = p; vkCmdFillBuffer(a->cb, a->buf, a->off, a->size, a->value); }
+void rec_CmdFillBuffer(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off, VkDeviceSize size, uint32_t value) { CMD_QUEUE(CmdFillBuffer, cb, buf, off, size, value); }
 
 CMD_ARGS(CmdBindIndexBuffer, VkBuffer buf; VkDeviceSize off; VkIndexType type;)
 static void CmdBindIndexBuffer_run(const void *p) { const CmdBindIndexBufferArgs *a = p; vkCmdBindIndexBuffer(a->cb, a->buf, a->off, a->type); }
