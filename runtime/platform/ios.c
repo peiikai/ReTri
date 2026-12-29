@@ -83,6 +83,7 @@ int plat_ios_memory_entitled(void) {
     return r;
 }
 
+uint64_t plat_mem_available_bytes(void) { return os_proc_available_memory(); }  // (before iOS ends the app)
 // What iOS lets the app use before it ends it: what is left plus what is in use (the jetsam limit itself can't be read:
 // memorystatus_control is EPERM in the sandbox). It rises once iOS turns Game Mode on. 0: not reported.
 static uint64_t memory_limit(void) {

@@ -33,6 +33,7 @@
 #include "plastic.h"
 #include "ios_export_ui.h"
 #include "live_preview.h"
+#include "res_guard_ui.h"
 #include "menu.h"
 #include "mobile/touch_ui.h"
 static TouchUi g_touch;  // (touch screens: the start screen's pages)
@@ -3872,6 +3873,7 @@ extern "C" void launcher_run(const char *root) {
                 menu_style_begin(ds.y / 1080.0f), plastic_widgets(true), pieces = true;
                 data_folder_popup(s);
                 notice_popup(s);
+                if (g_notice.empty()) res_guard_ui_popup(s * 720.0f / 1080.0f, g_font_small, g_font_menu);
                 update_dialog(s);
                 plastic_widgets(false), menu_style_end();
             }

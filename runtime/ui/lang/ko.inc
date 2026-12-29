@@ -785,6 +785,11 @@
 {"Reset to vanilla", "오리지널로 초기화"},
 // runtime/ui/rando_tab.mm
 {"The randomizer is coming in a later version.", "랜더마이저는 이후 버전에서 추가됩니다."},
+// runtime/ui/res_guard_ui.mm
+{"%s may need more memory than this device has free, and the game could close. Use it anyway?", "%s: 이 기기의 남은 메모리보다 더 많은 메모리가 필요할 수 있으며, 게임이 종료될 수 있습니다. 그래도 사용할까요?"},
+{"%s needs more memory than this device can give. The resolution is back at %s.", "%s: 이 기기가 제공할 수 있는 것보다 더 많은 메모리가 필요합니다. 해상도를 다시 %s(으)로 되돌렸습니다."},
+{"The game closed soon after the resolution changed to %s. It is back at %s.", "해상도를 %s(으)로 바꾼 직후 게임이 종료되었습니다. 다시 %s(으)로 되돌렸습니다."},
+{"Use it anyway", "그래도 사용"},
 // runtime/ui/save_editor.mm
 {"Max out everything", "모두 최대로"},
 {"Every heart, item, upgrade, song, instrument and dungeon key, full ammo, 9999 rupees, all 50 Secret Seashells and 5 Golden Leaves.", "모든 하트, 아이템, 업그레이드, 노래, 악기, 던전 열쇠, 탄약 가득, 9999루피, 비밀의 소라껍데기 50개, 황금 잎사귀 5장."},

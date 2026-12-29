@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- A question before a resolution applies that may need more memory than the device has free, since the game could
+  close (#368). If the graphics driver refuses the memory, the resolution goes back by itself. If the game closes
+  within 20 seconds of such a change, the next start goes back to the last resolution that worked and says so.
+
 ### Fixed
 - Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
   such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores

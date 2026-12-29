@@ -15,6 +15,7 @@
 #include "../../ui/menu.h"
 #include "../rqueue.h"
 #include "vk.h"
+#include "../res_guard.h"
 #include "../../platform.h"
 #include "record.h"
 #include "../output_scale.h"
@@ -306,6 +307,50 @@ void vk_device_fault_report(void) {
     for (uint32_t i = 0; i < c.vendorInfoCount; i++)
         LOG("[vk]   vendor: %s (code %#llx data %#llx)\n", vend[i].description, (unsigned long long)vend[i].vendorFaultCode,
             (unsigned long long)vend[i].vendorFaultData);
+}
+
+// What this process can still allocate for render targets (res_guard.c): the largest device-local heap's budget less its
+// use (VK_EXT_memory_budget through VMA; without it VMA's estimate, 80% of the heap less our own). A GPU sharing the
+// system's memory: no more than the system has left.
+bool renderer_memory_free(uint64_t *bytes) {
+    if (!g_vk.vma) return false;
+    const VkPhysicalDeviceMemoryProperties *mp;
+    vmaGetMemoryProperties(g_vk.vma, &mp);
+    VmaBudget b[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(g_vk.vma, b);
+    int h = -1;
+    for (uint32_t i = 0; i < mp->memoryHeapCount; i++)
+        if ((mp->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && (h < 0 || mp->memoryHeaps[i].size > mp->memoryHeaps[h].size))
+            h = (int)i;
+    if (h < 0) return false;
+    *bytes = b[h].budget > b[h].usage ? b[h].budget - b[h].usage : 0;
+    uint64_t sys = g_gpu_integrated ? plat_mem_available_bytes() : 0;
+    if (sys && sys < *bytes) *bytes = sys;
+    return true;
+}
+
+// (256 MB pieces, as the targets are many images: one block that large may be refused with the memory there)
+bool renderer_memory_probe(uint64_t bytes) {
+    if (!g_vk.vma) return true;
+    enum { PIECE = 256 << 20, MAX_PIECES = 256 };
+    static VmaAllocation a[MAX_PIECES];
+    VkMemoryRequirements mr = {.size = PIECE, .alignment = 65536, .memoryTypeBits = 0};
+    const VkPhysicalDeviceMemoryProperties *mp;
+    vmaGetMemoryProperties(g_vk.vma, &mp);
+    for (uint32_t i = 0; i < mp->memoryTypeCount; i++)  // (plain device-local types: not protected or lazily allocated ones)
+        if (!(mp->memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT)))
+            mr.memoryTypeBits |= 1u << i;
+    VmaAllocationCreateInfo ai = {.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT, .requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT};
+    int n = 0;
+    VkResult r = VK_SUCCESS;
+    for (uint64_t got = 0; got < bytes && n < MAX_PIECES; got += PIECE) {
+        r = vmaAllocateMemory(g_vk.vma, &mr, &ai, &a[n], NULL);
+        if (r != VK_SUCCESS) break;
+        n++;
+    }
+    for (int i = 0; i < n; i++) vmaFreeMemory(g_vk.vma, a[i]);
+    if (r != VK_SUCCESS) LOG("[vk] trial of %llu MB: refused after %d MB (error %d)\n", (unsigned long long)(bytes >> 20), n * 256, r);
+    return r == VK_SUCCESS;
 }
 
 // Each memory heap: its size, the driver's budget for this process (smaller when other programs hold that memory),
@@ -1914,6 +1959,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             sp_have = true;
         }
         OutScale os;
+        res_guard_tick(dw, dh, widescreen_allowed());
         output_scale(dw, dh, widescreen_allowed(), SDL_GetTicksNS() / 1e9, game_ms, win_ms, &os);
         double sx = os.sx, sy = os.sy, vx = os.vx, vy = os.vy, vw = os.vw, vh = os.vh, shape = os.shape;
         output_scale_log((unsigned long long)frame, dw, dh, &os);  // (diagnostics: [scale] on a change)
@@ -1985,6 +2031,20 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
             long at = strtol(p, (char **)&p, 10);
             if (at == (long)frame) { g_gpuprof_frame = true; break; }
             if (*p == ',') p++; else break;
+        }
+    }
+    {   // the memory in use after a resolution change (issue #368: stepped up to 3x on a phone, the log just stopped)
+        extern void renderer_alloc_scale(float *ax, float *ay);
+        static float was_x, was_y;
+        static uint64_t log_at;
+        float ax, ay;
+        renderer_alloc_scale(&ax, &ay);
+        if (ax != was_x || ay != was_y) {
+            if (was_x > 0) { vk_log_memory("resolution changing"); log_at = frame + 60; }
+            was_x = ax, was_y = ay;
+        } else if (log_at && frame >= log_at) {
+            log_at = 0;
+            vk_log_memory("resolution changed");
         }
     }
     if (g_debug_frame) LOG("===== debug frame %llu =====\n", (unsigned long long)frame);
@@ -2193,6 +2253,7 @@ static bool SDLCALL background_watch(void *ud, SDL_Event *e) {
     (void)ud;
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) vk_android_start_ok("the app went to the background");  // (android_driver.c)
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND && g_vk.dev) {
+        res_guard_clean("the app went to the background");
         vk_pipeline_cache_save();
         settings_save();
         LOG("[app] background: saved pipeline cache and settings\n");
@@ -2205,6 +2266,7 @@ void ui_window_init(void) {
     if (window) return;
     atexit(quick_exit_handler);
     settings_load();
+    res_guard_start();
     input_apply_background();  // controllers in the background: "Allow background inputs" (Controls tab)
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     input_load_user_mappings();
@@ -2266,6 +2328,7 @@ void backend_init(void) {
 
 // ---- in-place reboot (runtime/main.c teardown; main thread, guest threads stopped)
 void backend_reset(void) {
+    res_guard_reset();
     if (!g_vk.dev) return;
     rq_drain();  // (the render thread: everything queued ran; it idles while the game is down)
     rec_drain();  // (the recorder: everything the render thread queued is recorded and submitted)
@@ -2296,6 +2359,7 @@ int ui_run(void) {
                 input_rumble_stop();
                 input_led_stop();
                 LOG("window closed\n");
+                res_guard_clean("quit");
 #ifdef __ANDROID__
                 vk_android_start_ok("quit");  // (here, not in backend_quit: that also runs from atexit, android_driver.c)
 #endif

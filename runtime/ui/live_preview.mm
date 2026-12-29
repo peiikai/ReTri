@@ -14,6 +14,7 @@ extern "C" {
 }
 #include "i18n.h"
 #include "live_preview.h"
+#include "res_guard_ui.h"
 #include "option_rows.h"
 #include "plastic.h"
 extern "C" {
@@ -119,6 +120,7 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
     bool right = pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow}, true);
     bool a = pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space}, false);
     bool b = pressed({ImGuiKey_GamepadFaceRight, ImGuiKey_Escape}, false);  // (its sound: menu_sfx_frame)
+    if (res_guard_ui_up()) left = right = a = b = click = false;  // (its question is over the panel)
     int clicked = -1;
     if (click)
         for (int i = 0; i < 7; i++)

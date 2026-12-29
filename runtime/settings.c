@@ -254,6 +254,11 @@ static bool settings_apply(const char *key, const char *val) {
                               !strcmp(val, "50%") ? RES_Q50 : !strcmp(val, "25%") ? RES_Q25 :
                               (n >= 1 && n <= 4) ? n : n > 4 ? 4 : RES_MATCH;  // (5x-8x were removed)
     }
+    else if (!strcmp(key, "resolution_worked")) {  // (written by res_guard.c: the last one the game ran at for a while)
+        int n = atoi(val);
+        g_settings.res_worked = 1 + (!strcmp(val, "75%") ? RES_Q75 : !strcmp(val, "50%") ? RES_Q50 : !strcmp(val, "25%") ? RES_Q25 :
+                                     n >= 1 && n <= 4 ? n : RES_MATCH);
+    }
     else if (!strcmp(key, "upscaler")) {  // (metalfx / fsr1: this OS's; auto: never chosen, the GPU's default)
         g_settings.upscaler_auto = !strcmp(val, "auto");
         if (!g_settings.upscaler_auto) g_settings.upscaler = !strcmp(val, "bilinear") ? UPSCALE_BILINEAR : UPSCALE_SHARP;
@@ -586,6 +591,7 @@ static void write_settings(FILE *f) {
     }
     fprintf(f, "ambient_occlusion = %s\n", g_settings.ao_quality == AO_HIGH ? "high" : g_settings.ao_quality == AO_OFF ? "off" : "switch");
     fprintf(f, "resolution = %s\n", g_settings.res_auto ? "auto" : res_name(g_settings.res_mode));
+    if (g_settings.res_worked) fprintf(f, "resolution_worked = %s\n", res_name(g_settings.res_worked - 1));
     fprintf(f, "dynamic_resolution = %d\n", g_settings.dyn_res);
     fprintf(f, "dynamic_min = %d\n", g_settings.dyn_min);
     fprintf(f, "fps = %s\n", g_settings.fps == FPS_TARGET_30 ? "30" : "60");
