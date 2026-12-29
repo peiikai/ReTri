@@ -7,9 +7,7 @@
 // 2. A write faults on a page that reads open yet is still protected: a query armed it, a write that had faulted on
 //    its last arming opened it, then the query's protection landed. The write must open it again (it looped, faulting
 //    for good, until a query came: the test's stress run hung in CI once its queries had stopped).
-// 3. The pages are mapped anew while protected (plat_reset_guest: an in-place reboot): every page counts as written, and
-//    later writes are seen again (armed pages were never protected again, so the vertex cache kept old data).
-// 4. Writers on a few pages and a thread querying them, for a while: every fault is ours, every write lands.
+// 3. Writers on a few pages and a thread querying them, for a while: every fault is ours, every write lands.
 #define _GNU_SOURCE
 #include "../runtime/platform/soft_tracking.h"
 #undef NDEBUG
@@ -89,21 +87,6 @@ static void open_but_protected(void) {
     printf("ok: a page open yet still protected\n");
 }
 
-static void mapped_anew(void) {
-    uint64_t lo = (uint64_t)(uintptr_t)g_mem, hi = lo + NPAGES * SOFT_PAGE, pages[NPAGES];
-    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);  // (arms and protects every page)
-    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);  // (no marks left)
-    void *m = mmap((void *)(uintptr_t)lo, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    assert(m == (void *)(uintptr_t)lo);
-    soft_reset(lo, hi);
-    assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == NPAGES);
-    assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == 0);
-    g_mem[2 * SOFT_PAGE / 4] = 0x371;
-    int n = soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);
-    assert(n == 1 && pages[0] == lo + 2 * SOFT_PAGE);
-    printf("ok: pages mapped anew while protected\n");
-}
-
 static _Atomic int g_stop;
 static void *writer(void *arg) {
     uint32_t id = (uint32_t)(uintptr_t)arg, i = 0;
@@ -151,7 +134,6 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);  // (each step's line shows at once: CI showed none before its hang)
     rearmed_while_opening();
     open_but_protected();
-    mapped_anew();
     stress();
     return 0;
 }

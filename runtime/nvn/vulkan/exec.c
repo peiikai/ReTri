@@ -1386,10 +1386,10 @@ const char *renderer_stats(void) {
                  (unsigned long long)stat_counters_gpu, pace_is_slow() ? "30" : "60", (unsigned long long)pace_frames_over());
         stat_counters_gpu = 0;
         {
-            extern uint64_t vc_held(void), prof_vc_hits, prof_vc_bypass, prof_vc_copied, prof_vc_queries, prof_vc_scan_pages, prof_vc_scan_ns;
+            extern uint64_t prof_vc_hits, prof_vc_bypass, prof_vc_copied, prof_vc_queries, prof_vc_scan_pages, prof_vc_scan_ns;
             n = strlen(stats_text);
-            snprintf(stats_text + n, sizeof stats_text - n,  " | vcache %llu hit %llu in place %.1f MB copied, %.0f MB held, %llu queries %.2f ms, %llu pages written",
-                     (unsigned long long)prof_vc_hits, (unsigned long long)prof_vc_bypass, prof_vc_copied / 1048576.0, vc_held() / 1048576.0,
+            snprintf(stats_text + n, sizeof stats_text - n,  " | vcache %llu hit %llu in place %.1f MB copied, %llu queries %.2f ms, %llu pages written",
+                     (unsigned long long)prof_vc_hits, (unsigned long long)prof_vc_bypass, prof_vc_copied / 1048576.0,
                      (unsigned long long)prof_vc_queries, prof_vc_scan_ns / 1e6, (unsigned long long)prof_vc_scan_pages);
             prof_vc_hits = prof_vc_bypass = prof_vc_copied = prof_vc_queries = prof_vc_scan_pages = prof_vc_scan_ns = 0;
             extern uint64_t prof_tex_watch_skips;
@@ -5047,9 +5047,6 @@ static bool guest_heap_dmabuf(void) {
 }
 #endif
 
-#ifdef __linux__
-static void geo_track_init(void);  // (the vertex cache below)
-#endif
 void backend_guest_heap_prepare(void) {
     gmem_userptr = false;
 #ifdef __linux__
@@ -5093,7 +5090,6 @@ void backend_guest_heap_prepare(void) {
         plat_soft_write_tracking(HEAP_BASE, HEAP_BASE + HEAP_MAX);  // (no userptr: a protection change is the CPU's alone)
         return;
     }
-    geo_track_init();
     if (!g_vk.host_import || getenv("LARECOMP_VK_NO_GMEM") || g_vk.props.vendorID == 0x10DE) return;
     gmem_userptr = true;
     plat_write_tracking_off(gc_lazy ? "the guest heap is imported in userptr chunks" : "the guest heap is a userptr import");
@@ -6241,16 +6237,7 @@ static void gmir_reset(void) {
 #define VC_TAB 8192                   // entries (open addressing)
 #define VC_MAX_RANGE (64ull << 20)    // larger bound ranges: read in place
 #define VC_BUDGET (768ull << 20)      // device-local bytes kept; the least recently used go first
-// Without the heap import (gmir_on: Turnip on Android) the choice isn't in place or cached but copied for every draw or
-// cached: EoW's Hyrule Field from above took ~46 MB of copies a frame on a Retroid Pocket 5, ~37 of them vertex and
-// index data of which nothing changed from frame to frame (peiikai/ReTri#371). The cache's refreshes come from the
-// transient ring there. Data the game rewrites all the time stays copied: its per-frame pools (GEO_DYNAMIC_POOL), and
-// a range found mostly rewritten VC_HOT submissions in a row, for the next VC_COLD submissions.
-#define VC_BUDGET_COPIES (256ull << 20)
-#define GEO_DYNAMIC_POOL 0x12  // (nvn_pool_flags_at & 0x13: uncached for the CPU and the GPU)
-#define VC_HOT 4
-#define VC_COLD 1200
-typedef struct { uint64_t lo, hi, used_seq, copy_until; uint32_t gen, epoch; VkBuffer buf; VmaAllocation mem; bool gpu; uint8_t hot; } VcEnt;
+typedef struct { uint64_t lo, hi, used_seq; uint32_t gen, epoch; VkBuffer buf; VmaAllocation mem; bool gpu; } VcEnt;
 static VcEnt vc_tab[VC_TAB];
 static uint32_t vc_pend[VC_TAB];  // entries the pending submission draws from (vc_flush brings them up to date)
 static int vc_npend;
@@ -6265,7 +6252,6 @@ static int vc_on = -1;
 // (profiler: draws served / read in place, bytes refreshed, write tracking queries, written pages seen, query time)
 uint64_t prof_vc_hits, prof_vc_bypass, prof_vc_copied, prof_vc_queries, prof_vc_scan_pages, prof_vc_scan_ns;
 
-uint64_t vc_held(void) { return vc_bytes; }
 static void vc_free_dead(bool all) {
     uint64_t done = vk_completed_seq();
     int k = 0;
@@ -6289,7 +6275,6 @@ static bool vc_drop(VcEnt *e) {  // (freed once the submissions that may read it
 // texture upload checks (vk_pages_changed) share them. Each write tracking query resets the OS bits, so every query
 // stamps the pages it saw written with a new generation, and each user compares against the generation it last saw.
 static int pt_state = -1;  // 1: tracking, 0: none
-static bool pt_geo_only;   // the tracking is geo_track_init's: for the vertex cache alone, everything else goes without as before
 static bool pt_init(void) {
     if (pt_state >= 0) return pt_state;
     uint64_t pg = VC_PAGE, one;
@@ -6302,28 +6287,12 @@ static bool pt_init(void) {
     return true;
 }
 
-#ifdef __linux__
-#include <unistd.h>
-// Shader global memory as copies and a kernel without write tracking (Android's): software tracking (mprotect + a fault
-// at a page's first write, platform/soft_tracking.h), over the pages of cached vertex / index data only. The GPU never
-// sees those pages (there is no import), so protecting them costs it nothing. 4K pages only (not Android's 16K ones, nor
-// Asahi's). LARECOMP_VK_VCACHE=0 or LARECOMP_SOFT_WRITE_TRACKING=0: copied for every draw, as before.
-static void geo_track_init(void) {
-    const char *v = getenv("LARECOMP_VK_VCACHE"), *s = getenv("LARECOMP_SOFT_WRITE_TRACKING");
-    if (pt_geo_only || !gmir_on() || (v && !atoi(v)) || (s && !atoi(s)) || sysconf(_SC_PAGESIZE) != VC_PAGE || pt_init()) return;
-    plat_soft_write_tracking(HEAP_BASE, HEAP_BASE + HEAP_MAX);
-    pt_state = -1;  // (asked again, now with it)
-    pt_geo_only = pt_init();
-    if (pt_geo_only) LOG("[vk] vertex cache: on, unchanged vertex and index data stays on the GPU (LARECOMP_VK_VCACHE=0: copied for every draw)\n");
-}
-#endif
-
 // Texture upload checks (textures.c): may guest memory [addr, addr + size) have changed since generation `since`?
 // 0: no CPU write since, 1: written, -1: unknown (no tracking, outside the heap, or pages the GPU writes).
 // *now: the generation to pass next time.
 // (gpu_unknown: pages the GPU writes answer -1 - the upload checks; the storage write watch asks about the CPU alone)
 static int pages_written(uint64_t addr, uint64_t size, uint32_t since, uint32_t *now, bool gpu_unknown) {
-    if (!size || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || !pt_init() || pt_geo_only) return -1;
+    if (!size || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || !pt_init()) return -1;
     uint64_t lo = (addr - HEAP_BASE) & ~(VC_PAGE - 1), hi = (addr - HEAP_BASE + size + VC_PAGE - 1) & ~(VC_PAGE - 1);
     static uint64_t pages[4096];
     uint64_t pg = VC_PAGE;
@@ -6346,7 +6315,7 @@ static int pages_cpu_written(uint64_t addr, uint64_t size, uint32_t since, uint3
 // Pages [addr, addr+size) stamped written after generation `since` by the looks so far (no OS query: the caller just
 // looked at them). 1 yes, 0 no, -1 no tracking.
 static int pages_seen_written(uint64_t addr, uint64_t size, uint32_t since) {
-    if (!size || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || !pt_init() || pt_geo_only) return -1;
+    if (!size || addr < HEAP_BASE || addr - HEAP_BASE + size > HEAP_MAX || !pt_init()) return -1;
     for (uint64_t p = (addr - HEAP_BASE) / VC_PAGE; p < (addr - HEAP_BASE + size + VC_PAGE - 1) / VC_PAGE; p++)
         if (vc_page_gen[p] > since) return 1;
     return 0;
@@ -6408,10 +6377,9 @@ static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceS
             vc_on = 0;
         }
     }
-    const bool copies = gmir_on();
-    if (!vc_on || !size || (!copies && !gmem_buf && !gc_lazy) || size > VC_MAX_RANGE) return false;
+    if (!vc_on || (!gmem_buf && !gc_lazy) || size > VC_MAX_RANGE) return false;
     uint64_t lo = (addr - HEAP_BASE) & ~(VC_PAGE - 1), hi = (addr - HEAP_BASE + size + VC_PAGE - 1) & ~(VC_PAGE - 1);
-    if (copies ? hi > kernel_heap_size() : !gmem_covers(lo, hi - lo)) return false;
+    if (!gmem_covers(lo, hi - lo)) return false;
     uint64_t pend = vk_pending_seq();
     uint64_t h = (lo * 0x9E3779B97F4A7C15ull) ^ (hi * 0xC2B2AE3D27D4EB4Full);
     uint32_t slot = (uint32_t)(h ^ (h >> 32)) & (VC_TAB - 1), free_slot = ~0u, old_slot = ~0u;
@@ -6422,17 +6390,14 @@ static bool vcache_lookup(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceS
         if (!c->buf && free_slot == ~0u) free_slot = slot;
         if (c->buf && c->used_seq < pend && (old_slot == ~0u || c->used_seq < vc_tab[old_slot].used_seq)) old_slot = slot;
     }
-    if (e && e->copy_until > pend) { prof_vc_bypass++; return false; }  // (rewritten all the time: copied)
     if (!e) {  // a new range: its own device-local buffer (gen 0: copied whole at the submission)
-        extern int nvn_pool_flags_at(uint64_t addr);
-        if (copies && (nvn_pool_flags_at(addr) & 0x13) == GEO_DYNAMIC_POOL) return false;
         if (vc_npend == VC_TAB) return false;
         if (vc_ndead) vc_free_dead(false);
         if (free_slot == ~0u) {
             if (old_slot == ~0u || !vc_drop(&vc_tab[old_slot])) return false;
             free_slot = old_slot;
         }
-        while (vc_bytes + (hi - lo) > (copies ? VC_BUDGET_COPIES : VC_BUDGET)) {  // over budget: the least recently used entry goes
+        while (vc_bytes + (hi - lo) > VC_BUDGET) {  // over budget: the least recently used entry goes
             int lru = -1;
             for (int i = 0; i < VC_TAB; i++)
                 if (vc_tab[i].buf && vc_tab[i].used_seq < pend && (lru < 0 || vc_tab[i].used_seq < vc_tab[lru].used_seq)) lru = i;
@@ -6474,15 +6439,12 @@ void vc_flush(void) {
     if (!vc_npend) return;
     qsort(vc_pend, (size_t)vc_npend, sizeof vc_pend[0], vc_pend_cmp);
     uint32_t g = ++vc_gen;
-    const bool copies = gmir_on();
-    // (software tracking: a page in between that isn't ours would fault at its next write)
-    const uint64_t gap = pt_geo_only ? 0 : 64 * VC_PAGE;
     static uint64_t pages[4096];
     uint64_t t0 = SDL_GetTicksNS();
     for (int i = 0; i < vc_npend;) {
         uint64_t lo = vc_tab[vc_pend[i]].lo, hi = vc_tab[vc_pend[i]].hi;
         int j = i + 1;
-        for (; j < vc_npend && vc_tab[vc_pend[j]].lo <= hi + gap; j++)
+        for (; j < vc_npend && vc_tab[vc_pend[j]].lo <= hi + 64 * VC_PAGE; j++)
             if (vc_tab[vc_pend[j]].hi > hi) hi = vc_tab[vc_pend[j]].hi;
         uint64_t pg = VC_PAGE;
         int n = plat_written_pages(HEAP_BASE + lo, hi - lo, pages, 4096, &pg);
@@ -6505,18 +6467,9 @@ void vc_flush(void) {
             if (nc == 64) { nc = 1; cp[0] = (VkBufferCopy){e->lo, 0, e->hi - e->lo}; break; }  // (scattered: the whole range)
             cp[nc++] = (VkBufferCopy){o, o - e->lo, VC_PAGE};
         }
-        uint64_t copied = 0;
-        for (int k = 0; k < nc; k++) copied += cp[k].size;
-        prof_vc_copied += copied;
-        if (nc && !copies) gmem_copy(cb, e->buf, cp, nc, false);
-        for (int k = 0; copies && k < nc; k++) {  // (the pages were protected above: a write from here on is seen next time)
-            VkSpan sp = vk_transient_copy((const void *)(uintptr_t)(HEAP_BASE + cp[k].srcOffset), cp[k].size, 16);
-            VkBufferCopy c = {sp.off, cp[k].dstOffset, cp[k].size};
-            rec_CmdCopyBuffer(cb, sp.buf, e->buf, 1, &c);
-        }
-        if (copies && e->gen) {
-            e->hot = copied * 2 >= e->hi - e->lo ? e->hot + 1 : 0;
-            if (e->hot >= VC_HOT) e->hot = 0, e->copy_until = vk_pending_seq() + VC_COLD;
+        if (nc) {
+            gmem_copy(cb, e->buf, cp, nc, false);
+            for (int k = 0; k < nc; k++) prof_vc_copied += cp[k].size;
         }
         e->gen = g;
     }
@@ -6605,7 +6558,7 @@ static bool guest_direct_(int kind, uint64_t addr, uint64_t size, VkBuffer *buf,
     if (copy < 0) copy = getenv("LARECOMP_VK_COPY_VERTICES") != NULL;
     if (copy || addr < HEAP_BASE) return false;
     bind_note(kind, addr, size);
-    if (gmir_on()) return gmir_direct(addr, size, buf, off) || vcache_lookup(addr, size, buf, off);  // (else copied)
+    if (gmir_on()) return gmir_direct(addr, size, buf, off);  // (else copied)
     if (gc_lazy) {
         uint64_t o = addr - HEAP_BASE;
         if (!size || o + size > HEAP_MAX) return false;
