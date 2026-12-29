@@ -593,6 +593,12 @@ void pace_frame(void) {
 uint32_t rt_other_fps_limit(void) {
     return pace_target_30() ? 0u /* 0.0 */ : 0x3f800000u /* 1.0 */;  // (Resolution's FPS row or Dynamic's target)
 }
+// The controller also stays at 60 while the game asks for it (bit 0 of requests, set through event scenes, the title and
+// loads), so scenes ran at up to 60 with the FPS target at 30 (peiikai/ReTri#372). At 30 the requests are left out: its
+// 30 fps mode runs scenes at their normal speed too (two steps a frame; the opening takes the same time either way).
+uint32_t rt_other_want_60(uint32_t requests) {
+    return pace_target_30() ? requests & ~1u : requests;
+}
 
 uint64_t pace_end_counter(const uint64_t *start_entry, const uint64_t *entry, uint64_t value) {
     if (start_entry && (const uint8_t *)entry - (const uint8_t *)start_entry == 16 && value >= start_entry[1]) {
