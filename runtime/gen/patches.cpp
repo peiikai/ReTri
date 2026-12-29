@@ -507,6 +507,20 @@ std::string eow_fps_limit(Module &m, uint64_t a) {
                ": movk w", d, ", #0x3c88, lsl #16 (1/60 s: a slow frame) */");
 }
 
+// (frame pacing, runtime/nvn/pace.c rt_other_want_60) the same controller stays at 60 fps while something in the game
+// asks it to (a word that counts the requests: event scenes, the title, loads), whatever its frame times: right after
+// this store (`str w9, [xN, #off]`, the requests it saw) it branches on w8's bit 0, any request. With the FPS target at
+// 30 that bit is off. Only the register: the game counts in the word itself.
+std::string eow_fps_want_60(Module &m, uint64_t a) {
+    uint32_t w = m.image_word(a), b = m.image_word(a + 4);
+    check((w & 0xFFC0001F) == 0xB9000009, a, w);      // str w9, [xN, #off]
+    check((b & 0xFFF8001F) == 0x37000008, a + 4, b);  // tbnz w8, #0, <stay at 60>
+    int n = (int)((w >> 5) & 31), off = (int)((w >> 10) & 0xFFF) * 4;
+    return cat("ST32(c->x[", n, "] + ", ax((uint64_t)off), ", (uint32_t)c->x[9]); { extern uint32_t rt_other_want_60(uint32_t); ",
+               "c->x[8] = rt_other_want_60((uint32_t)c->x[8]); }  /* ", ax(a), ": str w9, [x", n, ", #", ax((uint64_t)off),
+               "] (a scene asks for 60 fps) */");
+}
+
 // (walk speed, runtime/hle/qol.c rt_walk_speed_other) Zelda's move code (1.0.2: main+0x21adf90) loads the top speed of
 // her walk / run from its (acceleration, speed) table by how far the stick is pushed (`ldr s8, [x9]`, x19 her actor);
 // the runtime scales it by the Gameplay tab's walk speed
@@ -736,6 +750,7 @@ void build_other_patches(const std::string &game, const AddressTable *t, Module 
         P[T("FPS_LIMIT_30_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_60_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_FLAG_SITE")] = eow_fps_limit;
+        P[T("FPS_WANT_60_SITE")] = eow_fps_want_60;
         P[T("WALK_SPEED_SITE")] = eow_walk_speed;
         eow_font_box_skip = T("FONT_BOX_GLYPH_SKIP");
         P[T("FONT_BOX_GLYPH_SITE")] = eow_font_box_glyph;

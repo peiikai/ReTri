@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- The FPS setting at 30 now also holds in cutscenes, on the title screen and while loading. The game asks for 60
+  there itself, so scenes ran at up to 60. They play at their normal speed at 30 (#372).
 - Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
   such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores
   (#362). Opening the map is quicker for the same reason.
