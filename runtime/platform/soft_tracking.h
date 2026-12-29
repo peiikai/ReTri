@@ -34,7 +34,7 @@ void plat_soft_write_tracking(uint64_t lo, uint64_t hi) {
     g_soft_state = calloc(n, 1), g_soft_written = calloc(n, 1);  // (untouched parts of these cost nothing either)
     if (!g_soft_state || !g_soft_written) { free((void *)g_soft_state), free((void *)g_soft_written); g_soft_state = NULL; return; }
     g_soft_lo = lo, g_soft_hi = hi;
-    fprintf(stderr, "[plat] soft page write tracking on (mprotect + SIGSEGV) over %llx-%llx\n", (unsigned long long)lo,
+    fprintf(stderr, "[plat] soft page write tracking on (page protection) over %llx-%llx\n", (unsigned long long)lo,
             (unsigned long long)hi);
 }
 
@@ -63,6 +63,19 @@ static bool soft_release(uint64_t p) {
             return true;
         }
     }
+}
+
+// The pages of [lo, hi) were mapped anew (plat_reset_guest: an in-place reboot): writable, whatever was protected before.
+// A page left as armed here would never be protected again, so its writes would go unseen. All count as written.
+static void soft_reset(uint64_t lo, uint64_t hi) {
+    if (!g_soft_state || hi <= g_soft_lo || lo >= g_soft_hi) return;
+    if (lo < g_soft_lo) lo = g_soft_lo;
+    if (hi > g_soft_hi) hi = g_soft_hi;
+    for (uint64_t p = (lo - g_soft_lo) / SOFT_PAGE; p < (hi - g_soft_lo) / SOFT_PAGE; p++)
+        if (atomic_load(&g_soft_state[p]) != SOFT_NONE) {
+            atomic_store(&g_soft_written[p], 1);
+            atomic_store(&g_soft_state[p], SOFT_OPEN);
+        }
 }
 
 static bool soft_fault(uint64_t fa) {
