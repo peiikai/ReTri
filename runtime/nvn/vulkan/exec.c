@@ -7376,7 +7376,8 @@ static bool push_hits(const Prog *pr) {
 }
 // Such a draw takes its program without promoted words (ShaderKey.no_push: the shader reads them from the bound buffer,
 // the GPU's copy), built once at first need and prepared from then on (SR_NO_PUSH in the player's own list); until it is
-// built, the draw waits for the GPU as the uniform reads do (gwp_wait), so its words come from guest memory with the results.
+// built (its program, or draw_'s pipeline of it), the draw waits for the GPU as the uniform reads do (gwp_wait), so its
+// words come from guest memory with the results.
 // LARECOMP_VK_PUSH_SPLIT=0: always the wait.
 static bool push_split_on(void) {
     static int on = -1;
@@ -8204,6 +8205,7 @@ static void draw_(CmdRec *r, bool indexed) {
     uint64_t prof_tk_ = prof ? SDL_GetTicksNS() : 0;
     if (prof) prof_pre += prof_tk_ - prof_tp_;
     // ---- pipeline
+pipeline:;
     uint32_t rt_fmt[8] = {0};
     for (int i = 0; i < st.rt.ncolor && i < 8; i++) rt_fmt[i] = st.rt.color[i] ? st.rt.color[i]->format : 0;
     const PipeIn in = {st.attrib, st.nattrib, (const uint32_t (*)[2])st.stream, st.nstream, rt_fmt, st.channel_mask,
@@ -8272,6 +8274,27 @@ static void draw_(CmdRec *r, bool indexed) {
     {   // a pipeline still building: the draw is skipped (as on Metal), unless the recorder waits for it at the bind
         // (LARECOMP_VK_RECORDER_WAIT_PIPES=1, record.c: pipe_resolve); one that failed is always skipped
         int ps = atomic_load(&pp->state);
+        if (ps != 1 && vkey.no_push && !rec_wait_pipes()) {
+            // (push_split) The variant without promoted words has its program but not this pipeline yet: skipped, the
+            // object was black until it was built (its depth is drawn before: issue #136, 0.4-4 s on an Adreno 660).
+            // The usual program after a wait instead, as while the variant's program is built. Nothing of this draw is
+            // recorded yet; the flush ends the pass.
+            vkey.no_push = fkey.no_push = 0;
+            Prog *up = get_program(st.program, &vkey, &fkey);
+            if (up && atomic_load(&up->state) == 1) {
+                static int nlog;
+                if (nlog++ < 5) LOG("[vk] variant without push constants not built yet: drawn with them after a wait\n");
+                pr = up;
+                wait_why = "push constants a dispatch writes";
+                renderer_flush();
+                gw_inval_done(vk_completed_seq());
+                snap_apply(0, pr->vi->ssbo_read, pr->vi->uses_gmem_store);  // (the new submission's copies)
+                snap_apply(1, pr->fi->ssbo_read, pr->fi->uses_gmem_store);
+                begin_pass();
+                cb = vk_cmd();
+                goto pipeline;
+            }
+        }
         if (ps == 2) { SKIP(SK_PIPE_FAILED); return; }
         if (ps != 1 && !rec_wait_pipes()) { SKIP(SK_PIPE_BUILDING); return; }
     }
