@@ -151,6 +151,7 @@ bool plat_reset_guest(uint64_t lo, uint64_t hi) {
     if (mmap((void *)(uintptr_t)lo, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
              -1, 0) != (void *)(uintptr_t)lo)
         return false;
+    soft_reset(lo, hi);
     if (g_uffd >= 0 && !wt_register(lo, hi)) wt_off("register after reset");
     return true;
 }

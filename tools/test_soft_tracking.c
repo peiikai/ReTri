@@ -7,9 +7,21 @@
 // 2. A write faults on a page that reads open yet is still protected: a query armed it, a write that had faulted on
 //    its last arming opened it, then the query's protection landed. The write must open it again (it looped, faulting
 //    for good, until a query came: the test's stress run hung in CI once its queries had stopped).
-// 3. Writers on a few pages and a thread querying them, for a while: every fault is ours, every write lands.
+// 3. The pages are mapped anew while protected (plat_reset_guest: an in-place reboot): every page counts as written, and
+//    later writes are seen again (armed pages were never protected again, so the vertex cache kept old data).
+// 4. The kernel's limit of mappings: a page can't be opened alone (its write opens the whole run, and is not lost or
+//    faulting for good), or can't be protected (a query keeps reporting it as written).
+// 5. Writers on a few pages and a thread querying them, for a while: every fault is ours, every write lands.
 #define _GNU_SOURCE
+#include <sys/mman.h>
+static int g_fail_single, g_fail_ro;  // (the kernel's mapping limit, made up: single pages can't be opened, none protected)
+static int test_mprotect(void *a, size_t n, int prot) {
+    if ((prot & PROT_WRITE) ? g_fail_single && n == 4096 : g_fail_ro) return -1;
+    return mprotect(a, n, prot);
+}
+#define mprotect test_mprotect
 #include "../runtime/platform/soft_tracking.h"
+#undef mprotect
 #undef NDEBUG
 #include <assert.h>
 #include <pthread.h>
@@ -87,6 +99,52 @@ static void open_but_protected(void) {
     printf("ok: a page open yet still protected\n");
 }
 
+static void mapped_anew(void) {
+    uint64_t lo = (uint64_t)(uintptr_t)g_mem, hi = lo + NPAGES * SOFT_PAGE, pages[NPAGES];
+    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);  // (arms and protects every page)
+    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);  // (no marks left)
+    void *m = mmap((void *)(uintptr_t)lo, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert(m == (void *)(uintptr_t)lo);
+    soft_reset(lo, hi);
+    assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == NPAGES);
+    assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == 0);
+    g_mem[2 * SOFT_PAGE / 4] = 0x371;
+    int n = soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);
+    assert(n == 1 && pages[0] == lo + 2 * SOFT_PAGE);
+    printf("ok: pages mapped anew while protected\n");
+}
+
+static void at_the_limit(void) {
+    uint64_t lo = (uint64_t)(uintptr_t)g_mem, pages[NPAGES];
+    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);
+    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);  // (all protected, no marks)
+    g_fail_single = 1;
+    alarm(5);  // (looping on the fault ends the test)
+    g_mem[4 * SOFT_PAGE / 4] = 0x65530;
+    alarm(0);
+    g_fail_single = 0;
+    assert(g_mem[4 * SOFT_PAGE / 4] == 0x65530);
+    for (int i = 0; i < NPAGES; i++) assert(atomic_load(&g_soft_state[i]) == SOFT_OPEN);
+    for (int i = 0; i < 3; i++) assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == NPAGES);  // (stopped)
+    atomic_store(&g_soft_stopped, 0);
+    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);
+    soft_reset(lo, lo + NPAGES * SOFT_PAGE);
+    mprotect((void *)(uintptr_t)lo, NPAGES * SOFT_PAGE, PROT_READ | PROT_WRITE);
+    g_fail_ro = 1;
+    for (int i = 0; i < 3; i++) {  // (never protected: a write is reported although it doesn't fault)
+        g_mem[0] = (uint32_t)i;
+        assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == NPAGES);
+    }
+    g_fail_ro = 0;
+    atomic_store(&g_soft_stopped, 0);  // (the game never starts it again; the pages' states are off: as mapped anew)
+    soft_reset(lo, lo + NPAGES * SOFT_PAGE);
+    soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES);
+    assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == 0);  // (back to normal)
+    g_mem[0] = 4;
+    assert(soft_written_pages(lo, NPAGES * SOFT_PAGE, pages, NPAGES) == 1);
+    printf("ok: the kernel's limit of mappings\n");
+}
+
 static _Atomic int g_stop;
 static void *writer(void *arg) {
     uint32_t id = (uint32_t)(uintptr_t)arg, i = 0;
@@ -134,6 +192,8 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);  // (each step's line shows at once: CI showed none before its hang)
     rearmed_while_opening();
     open_but_protected();
+    mapped_anew();
+    at_the_limit();
     stress();
     return 0;
 }
