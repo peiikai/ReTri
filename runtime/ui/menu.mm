@@ -2308,9 +2308,9 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         // A page open: the bar goes up and the page has the whole screen (user 2026-11-03); B brings the bar down again
         int page = g_page.load();
         if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale);
+        else g_bar_t0 = -1;
         if (res_guard_ui_popup(scale, g_menu_font, g_menu_font_big) && res_closes) set_open(false);
         if (!res_guard_ui_up()) res_closes = false;
-        else g_bar_t0 = -1;
         static int shown = -1;  // (a page just opened takes ImGui's focus)
         if (page < 0) shown = -1;
         if (page >= 0) {
