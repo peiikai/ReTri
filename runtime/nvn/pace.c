@@ -593,6 +593,26 @@ void pace_frame(void) {
 uint32_t rt_other_fps_limit(void) {
     return pace_target_30() ? 0u /* 0.0 */ : 0x3f800000u /* 1.0 */;  // (Resolution's FPS row or Dynamic's target)
 }
+// The controller also stays at 60 while the game asks for it (bit 0 of requests, set through event scenes and some loads),
+// so scenes ran at up to 60 with the FPS target at 30 (peiikai/ReTri#372). At 30 the requests are left out. The title and
+// some loads stay at 60: there the game switches its 30 fps mode off with a flag of its own, before it looks at these.
+uint32_t rt_other_want_60(uint32_t requests) {
+    return pace_target_30() ? requests & ~1u : requests;
+}
+// How far the game moves on this frame: the time the last one took, at most `limit` (the game's own, 1/30 s). At 30 every
+// frame sits at that limit, so each one a little late lost that little for good and scenes fell about 3% behind their
+// sound. What is cut off waits for the next early frame. Never over the limit; a real slowdown (over half a frame) still
+// slows the game down, as it does by itself.
+float rt_other_frame_step(float took, float limit) {
+    static float left;
+    float step = took > limit ? limit : took;
+    if (!pace_target_30()) return left = 0, step;
+    left += took;
+    step = left > limit ? limit : left;
+    left -= step;
+    if (left > limit / 2) left = limit / 2;
+    return step;
+}
 
 uint64_t pace_end_counter(const uint64_t *start_entry, const uint64_t *entry, uint64_t value) {
     if (start_entry && (const uint8_t *)entry - (const uint8_t *)start_entry == 16 && value >= start_entry[1]) {
