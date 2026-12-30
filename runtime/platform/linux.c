@@ -193,6 +193,17 @@ uint64_t plat_now_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
 }
 
+uint64_t plat_mem_available_bytes(void) {  // (/proc/meminfo; Android too)
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[128];
+    unsigned long long kb = 0;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "MemAvailable: %llu", &kb) == 1) break;
+    fclose(f);
+    return (uint64_t)kb * 1024;
+}
+
 uint64_t plat_mem_used_bytes(void) {  // (resident pages: /proc/self/statm's second field)
     FILE *f = fopen("/proc/self/statm", "r");
     unsigned long long size = 0, res = 0;

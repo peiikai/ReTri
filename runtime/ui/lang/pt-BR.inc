@@ -785,6 +785,11 @@
 {"Reset to vanilla", "Voltar ao original"},
 // runtime/ui/rando_tab.mm
 {"The randomizer is coming in a later version.", "O randomizer chega em uma versão futura."},
+// runtime/ui/res_guard_ui.mm
+{"%s may need more memory than this device has free, and the game could close. Use it anyway?", "%s pode precisar de mais memória do que este dispositivo tem livre, e o jogo pode fechar. Usar mesmo assim?"},
+{"%s needs more memory than this device can give. The resolution is back at %s.", "%s precisa de mais memória do que este dispositivo pode oferecer. A resolução voltou para %s."},
+{"The game closed soon after the resolution changed to %s. It is back at %s.", "O jogo fechou logo depois que a resolução mudou para %s. Ela voltou para %s."},
+{"Use it anyway", "Usar mesmo assim"},
 // runtime/ui/save_editor.mm
 {"Max out everything", "Tudo no máximo"},
 {"Every heart, item, upgrade, song, instrument and dungeon key, full ammo, 9999 rupees, all 50 Secret Seashells and 5 Golden Leaves.", "Todos os corações, itens, melhorias, músicas, instrumentos e chaves de masmorra, munição cheia, 9999 rupias, as 50 Conchas Secretas e 5 Folhas Douradas."},

@@ -37,6 +37,7 @@
 #include "ios_export_ui.h"
 #include "saves_ui.h"
 #include "live_preview.h"
+#include "res_guard_ui.h"
 #include "menu.h"
 #include "mods_ui.h"
 #include "../mods.h"
@@ -4109,6 +4110,7 @@ extern "C" void launcher_run(const char *root) {
                 data_folder_popup(s);
                 if (g_df == DF_NONE) saves_popups(s);  // (runtime/ui/saves_ui.mm)
                 notice_popup(s);
+                if (g_notice.empty() && !crashreport_should_ask()) res_guard_ui_popup(s * 720.0f / 1080.0f, g_font_small, g_font_menu);
                 update_dialog(s);
                 // the one-time crash reports question (builds with them: runtime/crashreport.h), on whichever page
                 // comes first - before the game files setup too, so a crash there can be reported (user 2026-12-06)

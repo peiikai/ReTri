@@ -785,6 +785,11 @@
 {"Reset to vanilla", "Terug naar origineel"},
 // runtime/ui/rando_tab.mm
 {"The randomizer is coming in a later version.", "De randomizer komt in een latere versie."},
+// runtime/ui/res_guard_ui.mm
+{"%s may need more memory than this device has free, and the game could close. Use it anyway?", "%s heeft misschien meer geheugen nodig dan er op dit apparaat vrij is, en het spel kan sluiten. Toch gebruiken?"},
+{"%s needs more memory than this device can give. The resolution is back at %s.", "%s heeft meer geheugen nodig dan dit apparaat kan geven. De resolutie staat weer op %s."},
+{"The game closed soon after the resolution changed to %s. It is back at %s.", "Het spel sloot kort nadat de resolutie op %s was gezet. Die staat weer op %s."},
+{"Use it anyway", "Toch gebruiken"},
 // runtime/ui/save_editor.mm
 {"Max out everything", "Alles op max"},
 {"Every heart, item, upgrade, song, instrument and dungeon key, full ammo, 9999 rupees, all 50 Secret Seashells and 5 Golden Leaves.", "Elk hartje, voorwerp, upgrade, liedje, instrument en elke kerkersleutel, volle munitie, 9999 rupees, alle 50 wonderschelpen en 5 gouden blaadjes."},

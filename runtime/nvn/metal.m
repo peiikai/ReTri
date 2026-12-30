@@ -16,6 +16,7 @@
 #define HAVE_METALFX 1
 #endif
 #include "output_scale.h"
+#include "res_guard.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CADisplayLink.h>
 #include <SDL3/SDL.h>
@@ -1103,7 +1104,32 @@ static NvnTexture *g_last_presented;
 // renderer drops what is keyed by guest addresses / objects, and the heap wrapper is let go: guest memory is
 // about to be replaced (backend_guest_memory_reset wraps the new pages).
 static void ip_stop(void);
+// What Metal can still allocate (res_guard.c): the working set the device recommends less what is in use; on iPhone and
+// iPad no more than iOS lets the app take
+bool renderer_memory_free(uint64_t *bytes) {
+    if (!dev) return false;
+    uint64_t max = dev.recommendedMaxWorkingSetSize, used = dev.currentAllocatedSize, sys = plat_mem_available_bytes();
+    if (!max) return false;
+    *bytes = max > used ? max - used : 0;
+    if (sys && sys < *bytes) *bytes = sys;
+    return true;
+}
+bool renderer_memory_probe(uint64_t bytes) {
+    if (!dev) return true;
+    @autoreleasepool {
+        NSMutableArray *a = [NSMutableArray array];
+        const uint64_t piece = 256ull << 20;
+        for (uint64_t got = 0; got < bytes; got += piece) {
+            id<MTLBuffer> b = [dev newBufferWithLength:piece options:MTLResourceStorageModePrivate];
+            if (!b) { LOG("[metal] trial of %llu MB: refused after %llu MB\n", bytes >> 20, got >> 20); return false; }
+            [a addObject:b];
+        }
+    }
+    return true;
+}
+
 void backend_reset(void) {
+    res_guard_reset();
     if (!queue) return;  // the game never initialised NVN
     ip_stop();  // (frame interpolation's presenter: the start screen draws the window next)
     rq_drain();  // (the render thread: everything queued ran; it idles while the game is down)
@@ -1541,6 +1567,7 @@ static bool SDLCALL background_watch(void *ud, SDL_Event *e) {
             LOG("[metal] in the background: game paused\n");
             audio_set_background(true);
             input_rumble_stop();
+            res_guard_clean("the app went to the background");
             settings_save();
             plat_touch_shortcuts_sync();  // (the seed list as the Home Screen will offer it)
         }
@@ -1752,6 +1779,7 @@ static void compose(id<MTLCommandBuffer> cb, NvnTexture *t, id<MTLTexture> dst, 
         if (gpu_prev) output_scale_note_sum((sum_now - sum_prev) / 1e6);  // (the [dynres] line: the spans' plain sum too)
         gpu_prev = gpu_now, win_prev = win_now, sum_prev = sum_now;
         OutScale os;
+        res_guard_tick(dw, dh, widescreen_allowed());
         output_scale(dw, dh, widescreen_allowed(), SDL_GetTicksNS() / 1e9, game_ms, win_ms, &os);
         double vx = os.vx, vy = os.vy, vw = os.vw, vh = os.vh, shape = os.shape;
         // interiors / dungeons: their 16:9 centre, or the part inside a room wider than one screen
@@ -2871,6 +2899,7 @@ void backend_present(NvnTexture *t) {
 void ui_window_init(void) {
     if (window) return;
     settings_load();
+    res_guard_start();
     // controllers in the background: only when the player turned on "Allow background inputs" (Controls tab) - on
     // macOS reading them in the background makes the system ask for Input Monitoring ("receive keystrokes from any
     // application"), so it isn't the default
@@ -3026,7 +3055,7 @@ int ui_run(void) {
         SDL_Event e;
         while (SDL_WaitEventTimeout(&e, 16)) {
             input_rumble_poll();
-            if (e.type == SDL_EVENT_QUIT) { input_rumble_stop(); input_led_stop(); LOG("window closed\n"); backend_quit(); exit(0); }
+            if (e.type == SDL_EVENT_QUIT) { input_rumble_stop(); input_led_stop(); LOG("window closed\n"); res_guard_clean("quit"); backend_quit(); exit(0); }
             if (input_user_blocked(&e)) continue;  // scripted test runs: the real keyboard / mouse / pads do nothing
             input_cursor_event(&e);
             if (menu_handle_event(&e)) continue;

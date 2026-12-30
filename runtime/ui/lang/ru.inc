@@ -785,6 +785,11 @@
 {"Reset to vanilla", "Вернуть оригинал"},
 // runtime/ui/rando_tab.mm
 {"The randomizer is coming in a later version.", "Рандомайзер появится в одной из следующих версий."},
+// runtime/ui/res_guard_ui.mm
+{"%s may need more memory than this device has free, and the game could close. Use it anyway?", "%s: может понадобиться больше памяти, чем свободно на этом устройстве, и игра может закрыться. Всё равно использовать?"},
+{"%s needs more memory than this device can give. The resolution is back at %s.", "%s: нужно больше памяти, чем может дать это устройство. Разрешение снова %s."},
+{"The game closed soon after the resolution changed to %s. It is back at %s.", "Игра закрылась вскоре после смены разрешения на %s. Теперь снова %s."},
+{"Use it anyway", "Всё равно использовать"},
 // runtime/ui/save_editor.mm
 {"Max out everything", "Выдать всё"},
 {"Every heart, item, upgrade, song, instrument and dungeon key, full ammo, 9999 rupees, all 50 Secret Seashells and 5 Golden Leaves.", "Все сердца, предметы, улучшения, мелодии, инструменты и ключи подземелий, полный запас, 9999 рупий, все 50 редких ракушек и 5 золотых листьев."},
