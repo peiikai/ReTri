@@ -192,6 +192,9 @@ void res_guard_tick(double dw, double dh, bool reshape) {
             bool grown = cur_area > 0 && mode == cur_mode && !cur_dyn;  // (Match display in a larger window)
             bool worked = !dyn && g_settings.res_worked == mode + 1 && !grown;
             bool least = cur_area == 0 || area <= atomic_load(&accepted) * 1.001;
+#ifdef __ANDROID__
+            least = true;  // (Android closes apps to make room: a trial larger than the images got the game itself closed)
+#endif
             uint64_t t0 = plat_now_ns();
             bool fits = worked || probe(least ? need / DRIVER : need);
             if (!worked) LOG("[res] trial allocation: %.1f ms\n", (double)(plat_now_ns() - t0) / 1e6);
