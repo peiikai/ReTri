@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
   graphics chip halfway through (#371).
+- Android: the purple rifts no longer show a doubled outline, with the dark inside shifted against it, while the view
+  moves (#384).
 - Android: objects such as crates no longer turn black for a moment the first time they show (#136).
 - Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
   such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores
