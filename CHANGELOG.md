@@ -63,6 +63,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
   graphics chip halfway through (#371).
 - Android: objects such as crates no longer turn black for a moment the first time they show (#136).
+- Language mods: a short line of Arabic dialogue that trails off, such as "But...", or has only numbers starts at the
+  right of its box. As the first text in a box it started at the left.
+- Language mods: in Arabic, the answers to a question, the quest list and the battle challenges start at the right,
+  every one of them. Before, the short ones started at the left and the longer ones at the right. The effects of food and
+  accessories all stay beside their icon, and upgrades to the left of their price.
 - Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
   such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores
   (#362). Opening the map is quicker for the same reason.
