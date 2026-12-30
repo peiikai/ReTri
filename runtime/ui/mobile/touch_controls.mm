@@ -782,12 +782,37 @@ static const char *hint(int ctx, int i) {
     return NULL;
 }
 
+// ---- drawing: a low Opacity setting
+// The Opacity setting under its default: the controls look as at the default, faded as a whole, so that the lowest value
+// really lets the game show through. (From the default up the shapes' own alphas follow the setting.) Letters, icons and
+// arrows fade less, so they can still be read. (These discs are thin already at the default: they keep more.)
+static const float kFadeFrom = 0.6f;
+static float low_opacity(void) { return clampf(g_settings.touch_opacity, 0.15f, kFadeFrom) / kFadeFrom; }
+static float shape_fade(void) { return 0.2f + 0.8f * low_opacity(); }
+static float ink_fade(void) { return 0.4f + 0.6f * low_opacity(); }
+
+// Fades what is drawn into dl from here on: until to(), which goes on with another fade, or its end
+struct Fade {
+    ImDrawList *dl;
+    float by;
+    int from;
+    Fade(ImDrawList *l, float f) : dl(l), by(f), from(l->VtxBuffer.Size) {}
+    ~Fade() { to(1); }
+    void to(float next) {
+        for (; from < dl->VtxBuffer.Size; from++) {
+            ImU32 &c = dl->VtxBuffer[from].col;
+            if (by < 1) c = (c & ~IM_COL32_A_MASK) | (ImU32)((c >> IM_COL32_A_SHIFT & 0xFF) * by + 0.5f) << IM_COL32_A_SHIFT;
+        }
+        by = next;
+    }
+};
+
 // ---- drawing: bubbles
 static ImU32 col(int r, int g, int b, float a) { return IM_COL32(r, g, b, (int)clampf(a * 255, 0, 255)); }
 
 // a glossy bubble: a translucent body, a lighter top, a bright rim
 static void bubble(ImDrawList *dl, ImVec2 c, float r, bool on, bool teal, float a, float th, bool sel) {
-    a = fmaxf(a, 0.55f);  // (the opacity setting fades them, never to washed out)
+    a = fmaxf(a, 0.55f);  // (never washed out here; a low opacity setting: Fade)
     int br = teal ? 30 : 38, bg = teal ? 170 : 128, bb = teal ? 150 : 200;
     if (on) br += 70, bg += 60, bb += 40;
     dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.06f), r * 1.02f, col(5, 30, 60, 0.35f * a), 48);       // (shadow)
@@ -861,6 +886,7 @@ static void compass(ImDrawList *dl, ImVec2 c, float r, ImVec2 knob, float a, flo
 
 // the D-pad: the stick's disc with a glossy cross on it, in the bubbles' colours, the arms held down lit
 static void dpad(ImDrawList *dl, ImVec2 c, float r, int32_t lx, int32_t ly, float a, float th, bool sel) {
+    Fade fade(dl, sel ? 1 : shape_fade());
     a = fmaxf(a, 0.55f);
     dl->AddCircleFilled(c, r, col(30, 100, 165, 0.45f * a), 64);
     dl->AddCircle(c, r, sel ? col(236, 194, 84, 1) : col(190, 235, 255, 0.80f * a), 64, (sel ? 5.0f : 2.6f) * th);
@@ -891,6 +917,7 @@ static void dpad(ImDrawList *dl, ImVec2 c, float r, int32_t lx, int32_t ly, floa
     dl->AddCircle(c, kr, col(220, 245, 255, 0.95f * a), 32, 1.8f * th);
     float t = len * 0.90f, h = len * 0.62f, s = r * 0.14f;
     ImU32 ar = col(245, 252, 255, fmaxf(a, 0.85f));
+    fade.to(sel ? 1 : ink_fade());
     dl->AddTriangleFilled(ImVec2(c.x, c.y - t), ImVec2(c.x + s, c.y - h), ImVec2(c.x - s, c.y - h), ar);
     dl->AddTriangleFilled(ImVec2(c.x, c.y + t), ImVec2(c.x - s, c.y + h), ImVec2(c.x + s, c.y + h), ar);
     dl->AddTriangleFilled(ImVec2(c.x - t, c.y), ImVec2(c.x - h, c.y - s), ImVec2(c.x - h, c.y + s), ar);
@@ -920,6 +947,7 @@ static bool compass_disc(ImDrawList *dl, ImVec2 c, float r, ImVec2 knob, float a
 
 static bool dpad_disc(ImDrawList *dl, ImVec2 c, float r, int32_t lx, int32_t ly, float a, float th, bool sel) {
     if (eow()) return eow_dpad(dl, c, r, lx, ly, a, th, sel);
+    Fade fade(dl, sel ? 1 : shape_fade());
     if (!slot_disc(dl, c, r, false, a, th, sel)) return false;
     float ea = fminf(1, 0.55f + 0.5f * a), len = r * 0.84f, w = r * 0.29f, rnd = r * 0.08f;
     ImU32 tan = col(235, 192, 130, ea), lit = col(140, 220, 70, ea), ink = col(74, 52, 26, ea);
@@ -933,6 +961,7 @@ static bool dpad_disc(ImDrawList *dl, ImVec2 c, float r, int32_t lx, int32_t ly,
     ImVec2 o[12] = {{c.x - w, c.y - len}, {c.x + w, c.y - len}, {c.x + w, c.y - w}, {c.x + len, c.y - w}, {c.x + len, c.y + w}, {c.x + w, c.y + w},
                     {c.x + w, c.y + len}, {c.x - w, c.y + len}, {c.x - w, c.y + w}, {c.x - len, c.y + w}, {c.x - len, c.y - w}, {c.x - w, c.y - w}};
     dl->AddPolyline(o, 12, ink, ImDrawFlags_Closed, 3.5f * th);
+    fade.to(sel ? 1 : ink_fade());
     float t = len * 0.90f, h = len * 0.62f, s = r * 0.14f;
     dl->AddTriangleFilled(ImVec2(c.x, c.y - t), ImVec2(c.x + s, c.y - h), ImVec2(c.x - s, c.y - h), ink);
     dl->AddTriangleFilled(ImVec2(c.x, c.y + t), ImVec2(c.x - s, c.y + h), ImVec2(c.x + s, c.y + h), ink);
@@ -991,7 +1020,7 @@ static const ImU32 kSlotIn = IM_COL32(36, 28, 25, 255);  // (inside an item slot
 static bool eow_disc(ImDrawList *dl, ImVec2 c, float r, bool on, float a, float th, bool sel) {
     ImTextureID t = eow_fill_tex();
     if (!t) return false;
-    a = fmaxf(a, 0.55f);  // (as the bubbles: the opacity setting fades them, never to washed out)
+    a = fmaxf(a, 0.55f);  // (as the bubbles: never washed out here)
     float fa = (on ? 0.95f : 0.72f) * a;
     float span = fminf(2 * r / th, (float)kFill) / kFill;  // (one texel per 1080p pixel; each button its own patch)
     float u = fmodf(fabsf(c.x / th) * 0.61f, (1 - span) * kFill) / kFill, v = fmodf(fabsf(c.y / th) * 0.61f, (1 - span) * kFill) / kFill;
@@ -1027,6 +1056,7 @@ static bool eow_compass(ImDrawList *dl, ImVec2 c, float r, ImVec2 knob, float a,
 }
 
 static bool eow_dpad(ImDrawList *dl, ImVec2 c, float r, int32_t lx, int32_t ly, float a, float th, bool sel) {
+    Fade fade(dl, sel ? 1 : shape_fade());
     if (!eow_disc(dl, c, r, false, a, th, sel)) return false;
     const PlasticTheme &t = plastic_theme();
     float ea = fminf(1, 0.55f + 0.5f * a), len = r * 0.80f, w = r * 0.27f, rnd = r * 0.08f;
@@ -1043,6 +1073,7 @@ static bool eow_dpad(ImDrawList *dl, ImVec2 c, float r, int32_t lx, int32_t ly, 
     dl->AddPolyline(o, 12, edge, ImDrawFlags_Closed, 1.5f * th);
     float tp = len * 0.86f, hh = len * 0.58f, s = r * 0.13f;
     ImU32 ar = u32(plastic_col(t.text), fmaxf(ea, 0.9f)), dark = col(40, 30, 20, 1);
+    fade.to(sel ? 1 : ink_fade());
     dl->AddTriangleFilled(ImVec2(c.x, c.y - tp), ImVec2(c.x + s, c.y - hh), ImVec2(c.x - s, c.y - hh), ly > 8000 ? dark : ar);
     dl->AddTriangleFilled(ImVec2(c.x, c.y + tp), ImVec2(c.x - s, c.y + hh), ImVec2(c.x + s, c.y + hh), ly < -8000 ? dark : ar);
     dl->AddTriangleFilled(ImVec2(c.x - tp, c.y), ImVec2(c.x - hh, c.y - s), ImVec2(c.x - hh, c.y + s), lx < -8000 ? dark : ar);
@@ -1077,7 +1108,7 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
     g_want = g_editing ? EDITABLE : wanted(ctx);
     if (g_editing && !eow()) wanted(X_PLAY);  // (the icons)
     nav_tick();
-    float a = clampf(g_settings.touch_opacity, 0.15f, 1.0f);
+    float a = clampf(g_settings.touch_opacity, kFadeFrom, 1.0f);  // (lower: Fade)
     uint64_t b = g_buttons | g_nav;
     float knob_x = g_knob_x, knob_y = g_knob_y;
     static int show_input = -1;  // LARECOMP_TOUCH_SHOW_INPUT=1: scripted input shown on the controls
@@ -1112,14 +1143,17 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
             continue;
         }
         if (c.pill) {  // (Start: a teal pill)
+            Fade fade(dl, sel ? 1 : ink_fade());
             ImVec2 p0(c.x - c.r * 2.2f, c.y - c.r * 1.2f), p1(c.x + c.r * 2.2f, c.y + c.r * 1.2f);
             dl->AddRectFilled(p0, p1, col(40 + (on ? 60 : 0), 178, 160, (on ? 0.85f : 0.6f) * fa), c.r * 1.2f);
             dl->AddRect(p0, p1, sel ? col(236, 194, 84, 1) : col(200, 255, 240, 0.9f * fa), c.r * 1.2f, 0, 2.6f * th);
             label_text(dl, font, c.r * 0.85f, p, "Start", col(255, 255, 255, fmaxf(fa, 0.8f)), true);
             continue;
         }
+        Fade fade(dl, sel ? 1 : on ? ink_fade() : shape_fade());  // (held down: it has to be seen)
         bool disc = slot_disc(dl, p, r, on, fa, th, sel);
         if (!disc) bubble(dl, p, r, on, i == C_A, fa, th, sel);
+        fade.to(sel ? 1 : ink_fade());
         ImU32 ink = disc ? col(74, 52, 26, fmaxf(fa, 0.9f)) : col(255, 255, 255, fmaxf(fa, 0.85f));  // (on a disc: the game's brown)
         if (eow()) ink = plastic_theme().text;  // (the menu's cream, set in the cell)
         float ir = r;  // (the size the letter or symbol is drawn for)
@@ -1202,8 +1236,11 @@ extern "C" void touch_draw(ImDrawList *dl, float w, float h, ImFont *font, ImFon
         int32_t lx = g_editing ? 0 : g_lx.load(), ly = g_editing ? 0 : g_ly.load();
         if (g_settings.touch_dpad) {
             if (!dpad_disc(dl, sc, s.r, lx, ly, sa, th, ssel)) dpad(dl, sc, s.r, lx, ly, sa, th, ssel);
-        } else if (!compass_disc(dl, sc, s.r, ImVec2(knob_x, knob_y), sa, th, ssel))
-            compass(dl, sc, s.r, ImVec2(knob_x, knob_y), sa, th, ssel);
+        } else {
+            Fade fade(dl, ssel ? 1 : shape_fade());
+            if (!compass_disc(dl, sc, s.r, ImVec2(knob_x, knob_y), sa, th, ssel))
+                compass(dl, sc, s.r, ImVec2(knob_x, knob_y), sa, th, ssel);
+        }
     }
     if (g_editing) {  // the editor: the hint and Default / Cancel / Done at the top, - and + by the selected control
         // (in the menus' look: Baloo 2, brown pills edged in tan, Done in gold)
