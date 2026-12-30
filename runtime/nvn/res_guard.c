@@ -4,7 +4,8 @@
 //  2. when the size changes, a trial allocation of the estimate: refused, the size before it stays (res_guard_tick)
 //  3. a file in the data folder while a size close to the limit is new (GUARD_S seconds in play). Still there at the
 //     next start: the game closed on it, and the last size that worked is set again (res_guard_start). Quitting,
-//     going to the background and the start screen remove it; so does getting through those seconds.
+//     going to the background and the start screen remove it; so does getting through those seconds. A size that had
+//     worked before is kept the first time (any crash or force quit looks the same) and set back the second.
 // Tests: LARECOMP_SIM_FREE_MB=<n> free memory, LARECOMP_SIM_REFUSE_MB=<n> the driver refuses more than that.
 #include <math.h>
 #include <stdatomic.h>
@@ -64,6 +65,7 @@ static bool probe(double need) {
 static _Atomic bool in_play;       // a frame was presented since the start / the last reboot
 static _Atomic double accepted;    // the largest area the player said yes to in this run
 static double cur_area;            // the size in use (0: none yet)
+static double checked;             // the last one held against the free memory (a window dragged larger grows from it)
 static int cur_mode;
 static bool cur_dyn;
 
@@ -90,7 +92,6 @@ void res_guard_accept(int mode, bool dyn, double dw, double dh, bool reshape) {
 
 // ---- the file: "<mode> <dynamic> <mode to go back to>"
 static _Atomic bool armed;
-static uint64_t armed_at;
 
 static const char *guard_path(void) {
     static char p[1100];
@@ -103,7 +104,6 @@ static void arm(int mode, bool dyn, int back) {
     if (!f) return;
     fprintf(f, "%d %d %d\n", mode, dyn, back);
     fclose(f);
-    armed_at = plat_now_ns();
     atomic_store(&armed, true);
 }
 
@@ -133,6 +133,12 @@ void res_guard_start(void) {
     fclose(f);
     remove(guard_path());
     if (!ok) return;
+    if (!dyn && g_settings.res_worked == mode + 1) {
+        LOG("[res] the last start closed within %d s, resolution %d had worked before: kept this time\n", GUARD_S, mode);
+        g_settings.res_worked = 0;
+        settings_save();
+        return;
+    }
     LOG("[res] the last start closed within %d s of resolution %d%s: back to %d\n", GUARD_S, mode, dyn ? " (dynamic)" : "", back);
     g_settings.res_mode = back, g_settings.res_auto = false, g_settings.dyn_res = false;
     settings_save();
@@ -151,7 +157,7 @@ static int step_back(double area, double dw, double dh, bool reshape, bool must_
     for (int i = 0; i < 5; i++) c[n++] = down[i];
     for (int i = 0; i < n; i++) {
         double a = area_of(c[i], false, dw, dh, reshape);
-        if (a < area * 0.999 && (!must_fit || probe(need_bytes(a)))) return c[i];
+        if (a < area * 0.999 && (!must_fit || (cur && c[i] == cur_mode) || probe(need_bytes(a)))) return c[i];
     }
     return -1;
 }
@@ -173,14 +179,23 @@ void res_guard_tick(double dw, double dh, bool reshape) {
         return;
     }
     // (a window being dragged larger: again only once it has grown by a tenth)
-    if (area > cur_area * 1.1) {
+    if (area > checked * 1.1) {
+        checked = area;
         double f, need = need_bytes(area);
         if (free_bytes(&f) && need > f * CLOSE) {
             LOG("[res] resolution %d%s: about %.0f MB of targets, %.0f MB free\n", mode, dyn ? " (dynamic)" : "", need / MB, f / MB);
             // (the file first: on a phone the trial itself can be what gets the app closed)
             int back = step_back(area, dw, dh, reshape, false);
             if (back >= 0) arm(mode, dyn, back);
-            if (!probe(need) && (back = step_back(area, dw, dh, reshape, true)) >= 0) {
+            // The trial: not for a size that worked before. Without Vulkan's extra for one the player said yes to, and at
+            // the start, with no older size still there: only what the images surely need may overrule those
+            bool grown = cur_area > 0 && mode == cur_mode && !cur_dyn;  // (Match display in a larger window)
+            bool worked = !dyn && g_settings.res_worked == mode + 1 && !grown;
+            bool least = cur_area == 0 || area <= atomic_load(&accepted) * 1.001;
+            uint64_t t0 = plat_now_ns();
+            bool fits = worked || probe(least ? need / DRIVER : need);
+            if (!worked) LOG("[res] trial allocation: %.1f ms\n", (double)(plat_now_ns() - t0) / 1e6);
+            if (!fits && (back = step_back(area, dw, dh, reshape, true)) >= 0) {
                 res_guard_clean("refused");
                 LOG("[res] the driver refused %.0f MB: back to %d\n", need / MB, back);
                 g_settings.res_mode = back, g_settings.res_auto = false, g_settings.dyn_res = false;
@@ -188,9 +203,11 @@ void res_guard_tick(double dw, double dh, bool reshape) {
                 notify(RES_NOTICE_REFUSED, dyn ? RES_DYNAMIC : mode, back);
                 mode = back, dyn = false;
                 area = area_of(mode, dyn, dw, dh, reshape);
+                checked = area;
             }
         }
     } else if (area < cur_area) {
+        checked = area;
         res_guard_clean("a smaller size");
     } else if (atomic_load(&armed) && (mode != cur_mode || dyn != cur_dyn)) {
         res_guard_clean("another setting");
@@ -201,5 +218,5 @@ void res_guard_tick(double dw, double dh, bool reshape) {
 void res_guard_reset(void) {
     res_guard_clean("the game was reset");
     atomic_store(&in_play, false);
-    cur_area = 0;
+    cur_area = checked = 0;
 }

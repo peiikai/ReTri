@@ -2462,6 +2462,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         int page = g_page.load();
         if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale), crash_consent_popup(scale, g_menu_font_big);
         else g_bar_t0 = -1;
+        bool asked = res_guard_ui_up();  // (its B / Esc is not the page's too, below)
         if (!crashreport_should_ask() && res_guard_ui_popup(scale, g_menu_font, g_menu_font_big) && res_closes) set_open(false);
         if (!res_guard_ui_up()) res_closes = false;
         static int shown = -1;  // (a page just opened takes ImGui's focus)
@@ -2525,7 +2526,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
                 }
             }
 
-            bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before
+            bool any_popup = asked || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before
             g_page_x = PLAT_TOUCH && (page == BAR_COSMETICS || page == BAR_CHEATS), g_page_x_scale = scale;
             tabs_body(scale, true, NULL, only[page]);                                             //  the pages run)
             g_page_x = false;
