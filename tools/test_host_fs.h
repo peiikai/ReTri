@@ -73,6 +73,9 @@ static int notices;  // save-failed warnings shown (fs.c tells the player once p
 void menu_save_failed(const char *folder) { notices++; }
 #if defined(__linux__) || defined(_WIN32)
 void plat_os_write(uint64_t addr, uint64_t size) { (void)addr; (void)size; }  // (fs.c's file reads: no soft write tracking or lazy commit here)
+#ifdef __linux__  // (elsewhere platform.h defines it as pread)
+ssize_t plat_pread(int fd, void *buf, size_t n, off_t off) { return pread(fd, buf, n, off); }
+#endif
 #endif
 #include "../runtime/game_addresses.h"
 static uint8_t live_save[0x6000];
