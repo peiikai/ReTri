@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
+  cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
   graphics chip halfway through (#371).
 - Android: objects such as crates no longer turn black for a moment the first time they show (#136).
