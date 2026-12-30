@@ -11,8 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
   such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores
   (#362). Opening the map is quicker for the same reason.
-- The FPS setting at 30 now also holds in cutscenes, on the title screen and while loading. The game asks for 60
-  there itself, so scenes ran at up to 60. They play at their normal speed at 30 (#372).
+- The FPS setting at 30 now also holds in cutscenes and in some loads. The game asks for 60 there itself, so scenes
+  ran at up to 60 (#372). The title screen and some black loading screens still do.
+- With FPS at 30 the game no longer runs slightly slower than its sound, which put cutscenes behind it by about half
+  a second after 20 seconds.
 - Copying a save file that holds six saves copies all of them. One of the six came out empty in the copy, and the
   game froze when that one was loaded. The original file was never changed.
 - When a save can't be written (a full disk, a folder that can't be written to), none of it lands and the last save

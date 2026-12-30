@@ -521,6 +521,30 @@ std::string eow_fps_want_60(Module &m, uint64_t a) {
                "] (a scene asks for 60 fps) */");
 }
 
+// (frame pacing, runtime/nvn/pace.c rt_other_frame_step) once a frame the game advances its clock by the time the last
+// frame took, at most 1/30 s (`fcsel s0, s3, s0, gt`: s0 the time, s3 the limit). At 30 fps every frame sits at that
+// limit: what a frame is late is lost and an early one doesn't make up for it, so scenes ran about 3% slower than their
+// sound. The runtime carries the lost part over to the next frame.
+// The place is found by its code, the same in every release: a build where it isn't there exactly once keeps its own.
+const uint32_t EOW_FRAME_STEP[] = {0x1E232000, 0x1E20CC60, 0x1E2E1003, 0x1E211841};  // fcmp s0, s3; fcsel s0, s3, s0, gt;
+                                                                                  // fmov s3, #1.0; fdiv s1, s2, s1
+uint64_t eow_frame_step_site(const Module &m) {
+    uint64_t site = 0;
+    for (size_t i = 0; i + 4 <= m.words.size(); i++) {
+        if (memcmp(&m.words[i], EOW_FRAME_STEP, sizeof EOW_FRAME_STEP)) continue;
+        if (site) return 0;
+        site = m.lo + (i + 1) * 4;
+    }
+    return site;
+}
+std::string eow_frame_step(Module &m, uint64_t a) {
+    uint32_t w = m.image_word(a);
+    check(w == EOW_FRAME_STEP[1], a, w);
+    return cat("{ extern float rt_other_frame_step(float, float); float t_, m_; memcpy(&t_, &c->v[0], 4); memcpy(&m_, &c->v[3], 4); ",
+               "t_ = rt_other_frame_step(t_, m_); c->v[0] = 0; memcpy(&c->v[0], &t_, 4); }  /* ", ax(a),
+               ": fcsel s0, s3, s0, gt (the frame's time, at most 1/30 s) */");
+}
+
 // (walk speed, runtime/hle/qol.c rt_walk_speed_other) Zelda's move code (1.0.2: main+0x21adf90) loads the top speed of
 // her walk / run from its (acceleration, speed) table by how far the stick is pushed (`ldr s8, [x9]`, x19 her actor);
 // the runtime scales it by the Gameplay tab's walk speed
@@ -751,6 +775,7 @@ void build_other_patches(const std::string &game, const AddressTable *t, Module 
         P[T("FPS_LIMIT_60_SITE")] = eow_fps_limit;
         P[T("FPS_LIMIT_FLAG_SITE")] = eow_fps_limit;
         P[T("FPS_WANT_60_SITE")] = eow_fps_want_60;
+        if (uint64_t a = eow_frame_step_site(m)) P[a] = eow_frame_step;
         P[T("WALK_SPEED_SITE")] = eow_walk_speed;
         eow_font_box_skip = T("FONT_BOX_GLYPH_SKIP");
         P[T("FONT_BOX_GLYPH_SITE")] = eow_font_box_glyph;
