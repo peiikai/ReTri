@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 uint64_t plat_now_ns(void);  // (runtime/platform.h; not included: off Linux it stubs plat_os_write for the test)
 
@@ -129,19 +130,48 @@ void plat_os_write(uint64_t addr, uint64_t size) {
 // access, which fails on a page soft tracking protected read-only - the whole import is refused). Queries stop
 // protecting (they report every page they cover as written meanwhile: the safe side), the ones already running are
 // waited out, and the range's protected pages are opened (counted written). plat_os_write_end: queries protect again.
+// The whole range is made writable, not only the pages that read protected: one can read open or being opened and still
+// be protected (soft_release).
 static _Atomic int g_soft_hold, g_soft_inflight;
 void plat_os_write_begin(uint64_t addr, uint64_t size) {
     if (!g_soft_state) return;
     atomic_fetch_add(&g_soft_hold, 1);
     while (atomic_load(&g_soft_inflight)) sched_yield();
     plat_os_write(addr, size);
+    if (!size || addr >= g_soft_hi || addr + size <= g_soft_lo) return;
+    uint64_t a = (addr < g_soft_lo ? g_soft_lo : addr) & ~(SOFT_PAGE - 1), b = addr + size > g_soft_hi ? g_soft_hi : addr + size;
+    mprotect((void *)(uintptr_t)a, (b - a + SOFT_PAGE - 1) & ~(SOFT_PAGE - 1), PROT_READ | PROT_WRITE);
 }
 void plat_os_write_end(void) {
     if (g_soft_state) atomic_fetch_sub(&g_soft_hold, 1);
 }
 
+// A file read into guest memory. A query can protect a page again between plat_os_write and the read's end, for a range
+// that shares the page: the read then stops there (a short count, or EFAULT). It goes on from where it stopped, and
+// holds queries off once it got nowhere, so reads don't stop the tracking as a rule. Returns as pread; short: the file's end.
+ssize_t plat_pread(int fd, void *buf, size_t n, off_t off) {
+    size_t done = 0;
+    bool hold = false;
+    for (;;) {
+        uint64_t at = (uint64_t)(uintptr_t)buf + done;
+        if (hold) plat_os_write_begin(at, n - done);
+        else plat_os_write(at, n - done);
+        ssize_t r = pread(fd, (char *)buf + done, n - done, off + (off_t)done);
+        int error = errno;
+        if (hold) plat_os_write_end();
+        if (r > 0) done += (size_t)r;
+        if (r == 0 || done == n) return (ssize_t)done;
+        if (r < 0 && error == EFAULT && !hold && g_soft_state) { hold = true; continue; }
+        if (r < 0 && error != EINTR) { errno = error; return done ? (ssize_t)done : -1; }
+        hold = false;
+    }
+}
+
 // plat_written_pages over soft tracking: protect the range's open pages first, then take the written marks, so a write
-// between the two is either already marked or faults after the protection.
+// between the two is either already marked or faults after the protection. A mark is used up only on a page that reads
+// protected after it was taken. Otherwise a write that faulted is still waiting for the page to open, or the page
+// opened since: what the caller reads now may be from before that write, so the mark stays for the next query (which
+// reports the page once more: the safe side). It was lost before, with every write up to the next query.
 static int soft_written_pages_(uint64_t addr, uint64_t size, uint64_t *pages, int max);
 static int soft_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int max) {
     if (addr < g_soft_lo || addr + size > g_soft_hi || max <= 0) return -1;
@@ -160,11 +190,12 @@ static int soft_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int
 static int soft_written_pages_(uint64_t addr, uint64_t size, uint64_t *pages, int max) {
     uint64_t first = (addr - g_soft_lo) / SOFT_PAGE, last = (addr + size - 1 - g_soft_lo) / SOFT_PAGE;
     for (uint64_t p = first; p <= last;) {  // runs of pages not protected: one mprotect each
-        uint8_t st = atomic_load(&g_soft_state[p]);
-        if (st == SOFT_ARMED || st == SOFT_RELEASING) { p++; continue; }
         uint64_t q = p;
-        while (q <= last && (st = atomic_load(&g_soft_state[q])) != SOFT_ARMED && st != SOFT_RELEASING) q++;
-        for (uint64_t i = p; i < q; i++) atomic_store(&g_soft_state[i], SOFT_ARMED);
+        for (; q <= last; q++) {  // (exchanged, not stored: a write may be opening the page since it was looked at)
+            uint8_t st = atomic_load(&g_soft_state[q]);
+            if (st == SOFT_ARMED || st == SOFT_RELEASING || !atomic_compare_exchange_strong(&g_soft_state[q], &st, SOFT_ARMED)) break;
+        }
+        if (q == p) { p++; continue; }
         if (mprotect((void *)(uintptr_t)(g_soft_lo + p * SOFT_PAGE), (q - p) * SOFT_PAGE, PROT_READ)) {
             // (some of them may be protected, some not: writes to those would go unseen. Marked for good, below)
             atomic_store(&g_soft_stopped, 1);
@@ -186,6 +217,7 @@ static int soft_written_pages_(uint64_t addr, uint64_t size, uint64_t *pages, in
     }
     for (uint64_t p = first; p <= last; p++)
         if (atomic_load(&g_soft_written[p]) && atomic_exchange(&g_soft_written[p], 0)) {
+            if (atomic_load(&g_soft_state[p]) != SOFT_ARMED) atomic_store(&g_soft_written[p], 1);
             if (n < max) pages[n] = g_soft_lo + p * SOFT_PAGE;
             n++;
         }

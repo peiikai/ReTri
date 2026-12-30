@@ -63,6 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   v26.3.0-R6") instead of its library file's name, and the advanced FPS overlay shows it too (from LAS Recomp).
 
 ### Fixed
+- Linux and Android with software write tracking (AMD on Linux, Mali, and now Turnip): a change to a model could be
+  missed, or a file read cut short, when it fell in the same instant as the renderer's check for changes (#371).
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
   graphics chip halfway through (#371).
 - Android: objects such as crates no longer turn black for a moment the first time they show (#136).
