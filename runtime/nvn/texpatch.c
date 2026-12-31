@@ -435,16 +435,21 @@ static int eow_icon_near(float x, float y, float r, uint64_t now, int *n) {
 
 // The icon on the HUD's Y (slot 0), X (1) or A (2) button. Where the HUD's buttons are known (runtime/hle/hud_eow.c),
 // the icon drawn there, none with nothing on the button; else, for Y, the one icon the HUD draws in play. While the
-// button is hidden (a cutscene, a menu) or can't be told (many icons at once), the last one stays. NULL until one is
-// seen.
+// button is hidden (a cutscene, a menu) or can't be told (many icons at once), or the HUD is gone (each room
+// loads a new one), the last one stays, until the game is back on its title. NULL until one is seen.
 // Swordfighter Form has its own buttons (#278): the sword on Y, the bow on X, bombs on A, each shown once Link has it
 // and placed by how many there are. Each is told by the letter on it, drawn 42 units up and left of its icon (as on
 // the other layouts' buttons). Out of the form A has none. A menu opened in the form hides its buttons and doesn't show
 // the others: the form's icons stay until Y and X are back, or are known to be empty (the prologue's Link, #367).
 const char *texpatch_eow_slot_icon(int slot) {
+    extern double movie_title_at(void);  // runtime/hle/movie.c
     static int last[3] = {-1, -1, -1};
     static bool link;  // (Swordfighter Form's buttons were up)
+    static double title;  // (when the title's movie last played, as of the last call)
     if (!g_icon_seen || slot < 0 || slot > 2) return NULL;
+    double t = movie_title_at();
+    // (back on the title: nothing from the file played before, also when the buttons only come up at the file list)
+    if (t != title) title = t, link = false, last[0] = last[1] = last[2] = -1;
     uint64_t now = plat_now_ns();
     float xy[3][2], sx = 0, sy = 0;
     int one = -1, n = 0, np = hud_eow_link_parts(xy), y_at = hud_eow_slot_at(0, &sx, &sy);
