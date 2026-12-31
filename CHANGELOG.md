@@ -49,7 +49,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   they no longer show the icons from the game you just left (#367).
 - Android, iPhone and iPad: with the on-screen controls up, the game's own Y and X buttons and the map no longer show in
   their usual places for a few seconds after a door or a loading screen, on top of the on-screen buttons. The app also
-  stops searching the game's memory for the map every few seconds in rooms that have none (#395).
+  no longer keeps a processor core busy looking for the map in rooms that have none (#395).
 - The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
   right away. No button was highlighted and they did nothing until a direction was pressed.
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and

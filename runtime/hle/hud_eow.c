@@ -20,7 +20,7 @@
 // frame) moves them: the game's own position plus the move, every frame.
 // Every load makes a new HUD: all but the map about 1.5 s before it fades in, the map as it fades in, and only where
 // there is one (outdoors; most rooms have none). So the scans are close together after a load and at a fade-in, and
-// rare otherwise (#395). All the game's layouts are in a few MB (seen from the title on: their "RootPane"s), and those
+// every 2 seconds otherwise (#395). All the game's layouts are in a few MB (seen from the title on: their "RootPane"s), and those
 // are what's scanned; often a new pane is where an old one was, which is looked at first, every frame.
 // nn::ui2d::Pane as in LA (hud_corners.c): parent +0x18, children +0x20 (next +0x28), translate +0x30, flags +0x58
 // (1: visible, 0x10: matrix dirty), alpha +0x5A, name +0xB0.
@@ -62,6 +62,7 @@ static _Atomic uint64_t g_pane[NPANE];
 static float g_ax[NPANE], g_ay[NPANE], g_sx[NPANE], g_sy[NPANE];
 static uint64_t g_was[NPANE];  // (the pane those are for)
 static uint64_t g_since[NPANE];  // (the frame it was found at)
+static bool g_up[NPANE];  // (it has an alpha)
 static bool g_hidden[NPANE], g_ready[NPANE];  // (g_ready: what it says about the buttons counts, pane_ready)
 static atomic_bool g_scanning, g_scan_stop;
 static uint64_t g_found[NPANE];     // (the scan's: read once g_scanning is false again)
@@ -79,6 +80,7 @@ static volatile float g_link_xy[3][2];  // (Swordfighter Form's buttons shown: w
 static volatile int g_link_n;
 static uint64_t g_next_scan, g_next_full;
 static uint64_t g_soon, g_now_until;  // (scans close together until these frames: after a load; at a fade-in)
+static bool g_wide_done;  // (this HUD's one wide scan)
 
 typedef struct { uint64_t a[256], s[256]; int n; } Regions;
 static Regions g_rg, g_scan_rg;  // the game thread's (this frame's), the scan's own
@@ -176,10 +178,11 @@ void hud_eow_stop(void) {
     if (g_scan_started) pthread_join(g_scan_thread, NULL);
     g_scan_started = false;
     g_scan_stop = false;
-    for (int i = 0; i < NPANE; i++) g_pane[i] = 0, g_since[i] = 0, g_hidden[i] = g_ready[i] = false;
+    for (int i = 0; i < NPANE; i++) g_pane[i] = 0, g_since[i] = 0, g_up[i] = g_hidden[i] = g_ready[i] = false;
     memset(g_seen, 0, sizeof g_seen);
     g_ui_lo = g_ui_hi = g_root_lo = g_root_hi = 0;
     g_next_scan = g_next_full = g_soon = g_now_until = 0;
+    g_wide_done = false;
 }
 
 static void set_xy(int i, uint64_t p, float x, float y) {
@@ -212,7 +215,7 @@ int hud_eow_link_parts(float xy[3][2]) {
 // A new pane is found on its first frames, when the game hasn't set it up yet: every part shown, Swordfighter Form's too.
 // Moving it is right at once, but what's on the buttons is only read once it has faded in, or after a second.
 static void pane_ready(int i, uint64_t now) {
-    if (!g_pane[i]) { g_since[i] = 0, g_hidden[i] = g_ready[i] = false; return; }
+    if (!g_pane[i]) { g_since[i] = 0, g_up[i] = g_hidden[i] = g_ready[i] = false; return; }
     if (!g_since[i]) g_since[i] = now ? now : 1;
     int a = LD8(g_pane[i] + 0x5A);
     if (!a) g_hidden[i] = true;
@@ -242,28 +245,32 @@ void hud_eow_tick(void) {
     g_rg.n = kernel_data_regions(g_rg.a, g_rg.s, 256);
     if (g_scan_started && !g_scanning) take_found();
     uint64_t now = renderer_present_count();
-    bool missing = false, shown = false;
+    bool missing = false, fades_in = false;
     for (int i = 0; i < NPANE; i++) {
         if (g_pane[i] && !is_pane(&g_rg, g_pane[i], i))  // (gone: a load; the slow scan of everything only if it's not back soon)
-            g_pane[i] = 0, g_soon = now + 1800, g_next_scan = now, g_next_full = now + 600, pane_ready(i, now);
+            g_pane[i] = 0, g_soon = now + 1800, g_next_scan = now, g_next_full = now + 600, g_wide_done = false, pane_ready(i, now);
         for (int k = 0; k < NSEEN && !g_pane[i] && g_seen[i][k]; k++)
             if (is_pane(&g_rg, g_seen[i][k], i)) g_pane[i] = g_seen[i][k];
         pane_ready(i, now);
         missing |= !g_pane[i];
-        shown |= g_pane[i] && i != MAP && LD8(g_pane[i] + 0x5A);
+        bool up = g_pane[i] && LD8(g_pane[i] + 0x5A);
+        fades_in |= up && !g_up[i] && i != MAP;  // (each for itself: in a save that has no gauge yet, its pane has an alpha all along)
+        g_up[i] = up;
     }
-    static bool was_shown;
-    if (shown && !was_shown) g_now_until = now + 60, g_next_scan = now;  // (the HUD fades in: the map is made now)
-    was_shown = shown;
+    if (fades_in) g_now_until = now + 60, g_next_scan = now;  // (the HUD fades in: the map is made now)
     // How often: with no HUD 4 times a second after a load (once a second after 30 seconds of it, as on the title); with
-    // one, what's still missing at each fade-in, then every 30 seconds (the map, X and the form's buttons may not be there)
+    // one, what's still missing at each fade-in, then every 2 seconds (the map, X and the form's buttons may not be there)
     bool hud = g_pane[HEARTS] && g_pane[SLOT_Y];
     if (on && missing && !g_scan_started && now >= g_next_scan) {
         bool full = !g_ui_lo || (!hud && now >= g_next_full);
         if (full) g_next_full = now + (g_ui_lo ? 600 : 120);
-        g_next_scan = now + (now < g_now_until ? 3 : hud ? 1800 : !g_ui_lo ? 120 : now < g_soon ? 15 : 60);
-        g_scan_lo = full ? 0 : g_ui_lo > (8ull << 20) ? g_ui_lo - (8ull << 20) : 0;
-        g_scan_hi = full ? ~0ull : g_ui_hi + (8ull << 20);
+        g_next_scan = now + (now < g_now_until ? 3 : hud || !g_ui_lo ? 120 : now < g_soon ? 15 : 60);
+        // (once for each HUD, a second after it faded in: far around, should what's still missing be away from the rest)
+        bool wide = !full && hud && g_up[HEARTS] && now >= g_now_until && !g_wide_done;
+        if (wide) g_wide_done = true;
+        uint64_t around = (wide ? 256ull : 8ull) << 20;
+        g_scan_lo = full ? 0 : g_ui_lo > around ? g_ui_lo - around : 0;
+        g_scan_hi = full ? ~0ull : g_ui_hi + around;
         for (int i = 0; i < NPANE; i++) g_want[i] = !g_pane[i], g_found[i] = 0;
         g_scan_rg = g_rg;
         g_scanning = true;
