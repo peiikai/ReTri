@@ -47,6 +47,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone and iPad: the on-screen Y and X buttons no longer keep Link's bow and bombs once you play as Zelda, or
   after leaving Swordfighter Form. They are empty when nothing is on them, and on the title screen and the file list
   they no longer show the icons from the game you just left (#367).
+- Android, iPhone and iPad: with the on-screen controls up, the game's own Y and X buttons and the map no longer show in
+  their usual places for a few seconds after a door or a loading screen, on top of the on-screen buttons. The app also
+  stops searching the game's memory for the map every few seconds in rooms that have none (#395).
 - The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
   right away. No button was highlighted and they did nothing until a direction was pressed.
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
