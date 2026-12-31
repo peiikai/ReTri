@@ -38,6 +38,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   menu language (#302).
 - Android: hold the app's icon for "Choose a driver package" and "Use the phone's own driver", for when a driver keeps
   ReTri from getting to its settings (from LAS Recomp, by mamcjr).
+- Android: Show FPS > Show advanced information also shows the battery's charge and temperature, and the chip's
+  temperature where the phone lets apps read it (from LAS Recomp, by mamcjr).
 
 ### Changed
 - Android without a direct view of the game's memory (Turnip drivers, and phones with less than 10 GB of RAM): models
