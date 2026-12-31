@@ -49,6 +49,7 @@ typedef struct {
     VkPhysicalDeviceProperties props;
     VkDriverId driver_id;  // (device.c; 0 when the driver doesn't say)
     bool cpu_astc;  // ASTC decoded on the CPU although the driver lists it (device.c)
+    bool mirror_clamp;  // samplers can mirror once and clamp; off without the feature or with LARECOMP_VK_MIRROR_CLAMP=0 (textures.c)
     VkPipelineCache pcache;
     VkSemaphore timeline;      // value = last completed submission number
     VkCommandPool pool;        // render thread only
