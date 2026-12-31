@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone and iPad: the title screen and the file list now work by touch, as in LAS Recomp. "Tap to start"
   shows on the title, and "Tap a file to play" on the file list, where a tap on a file picks it. Both are in the
   menu language (#302).
+- Android: hold the app's icon for "Choose a driver package" and "Use the phone's own driver", for when a driver keeps
+  ReTri from getting to its settings (from LAS Recomp, by mamcjr).
 
 ### Changed
 - Android without a direct view of the game's memory (Turnip drivers, and phones with less than 10 GB of RAM): models
