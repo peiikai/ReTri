@@ -744,6 +744,9 @@ static void create_device(void) {
     VkPhysicalDeviceFaultFeaturesEXT have_ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
     if (fault) have_ff.pNext = have.pNext, have.pNext = &have_ff;
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
+    const char *mc = getenv("LARECOMP_VK_MIRROR_CLAMP");  // (=0, test: without it on any driver)
+    g_vk.mirror_clamp = have12.samplerMirrorClampToEdge && !(mc && !strcmp(mc, "0"));  // (optional in every version)
+    if (!g_vk.mirror_clamp) LOG("[vk] no mirror clamp to edge: mirrored repeat\n");
     // (an extension listed without its feature: left on in the list, unused)
     if (g_vk.custom_border && !(have_cbc.customBorderColors && have_cbc.customBorderColorWithoutFormat)) {
         g_vk.custom_border = false;
@@ -923,7 +926,7 @@ static void create_device(void) {
                                             // (as supported: Turnip on an Adreno 643 has no 8-bit storage, and asking for a
                                             // missing feature fails the whole device; the translated shaders don't use it)
                                             .timelineSemaphore = VK_TRUE, .shaderInt8 = have12.shaderInt8,
-                                            .samplerMirrorClampToEdge = have12.samplerMirrorClampToEdge,
+                                            .samplerMirrorClampToEdge = g_vk.mirror_clamp,
                                             .uniformAndStorageBuffer8BitAccess = have12.uniformAndStorageBuffer8BitAccess,
                                             .storageBuffer8BitAccess = have12.storageBuffer8BitAccess,
                                             .scalarBlockLayout = have12.scalarBlockLayout, .bufferDeviceAddress = g_vk.bda, .pNext = &f13};
