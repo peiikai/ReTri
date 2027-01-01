@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Return to Launcher and Reset no longer hang now and then when used while a place loads.
 - Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
   cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
