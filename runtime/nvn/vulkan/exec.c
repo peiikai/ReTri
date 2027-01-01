@@ -690,6 +690,9 @@ static bool gwp_on(void) {
 // across submissions until a flush, they were bound from reused memory on an RTX 3080 Ti: EoW's opening dungeon black
 // or streaked (frames ~1650-1860) where a range a dispatch stored to earlier was read without a dispatch since.
 static struct { uint64_t addr, size, seq; VkBuffer buf; VkDeviceSize off; } gwc[GWC_N];
+// The block of a rift draw made on the GPU (rift_gpu_cb4): a dispatch's results with rift_cb4_rows in them
+// ([0] the map's, [1] the mask's; from: the copy of the results it was made of)
+static struct { uint64_t addr, size, seq; VkBuffer buf, from; VkDeviceSize off, from_off; } rift_buf[2];
 static int ngwc;
 static bool gwc_find(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *out);
 static bool gwc_on(void) {
@@ -994,6 +997,12 @@ static void gwc_carry(uint64_t from) {
         gwc[j].seq = to;
         for (int i = 0; i < nchunks; i++)
             if (chunks[i].buf == gwc[j].buf && chunks[i].seq < to) chunks[i].seq = to;
+    }
+    for (int j = 0; j < 2; j++) {
+        if (rift_buf[j].seq != from) continue;
+        rift_buf[j].seq = to;
+        for (int i = 0; i < nchunks; i++)
+            if (chunks[i].buf == rift_buf[j].buf && chunks[i].seq < to) chunks[i].seq = to;
     }
 }
 
@@ -4513,16 +4522,18 @@ static bool rift_rows_on(void) {
 // the game has written them), not the first one: the final view fits the rift about 3x tighter, so the map's
 // texels are 3x finer and the rift's edges are clean lines instead of steps (the first view only until a final
 // one is known, and when the rift's map is not drawn for 4 frames). LARECOMP_RIFT_FIRST_ROWS=1: the first rows.
-// Both read cb4 from a CPU copy, never the GPU's copy of a dispatch's results: draw_ waits for those first.
+// The rest of cb4 can be a dispatch's results of this submission: the GPU puts the block together then (rift_gpu_cb4),
+// else it is a CPU copy, and draw_ waits for the results first.
 // The map's depth row (row 2; the mask's row 35) goes with them, as renderer.m (talking next to a rift).
 // Whoever hands a shader these rows takes them from here: cbuf_info's buffer and the push constants (draw_, "the promoted
 // words": Adreno and Mali). The words pushed from guest memory drew the map with one view and looked it up with another:
 // the outline doubled and the dark inside shifted against it while the camera moved (issue #384).
 // NULL: this draw's cb4 is as the game has it. Else the rows that replace its bytes [*off, *off + *len).
-static bool rift_final_view;  // (for the log line: the map is drawn with the final view)
+static bool rift_final_view;  // (the map is drawn with the final view)
+static uint64_t rift_map_frame = ~0ull;  // the frame whose map view is chosen
 static const float *rift_cb4_rows(int stage, Range r, uint64_t size, uint32_t *off, uint32_t *len) {
     static float map_rows[12], final_rows[12];
-    static uint64_t map_frame = ~0ull, final_frame, mask_addr, mask_frame;
+    static uint64_t final_frame, mask_addr, mask_frame;
     static int first = -1;
     if (first < 0) first = getenv("LARECOMP_RIFT_FIRST_ROWS") != NULL;
     static int wide_off = -1;  // (A/B: as before: no hold, the first view after 4 frames, the map at 1x)
@@ -4530,7 +4541,7 @@ static const float *rift_cb4_rows(int stage, Range r, uint64_t size, uint32_t *o
     extern uint64_t renderer_exec_frame(void);
     if (rift_rows_on() && stage == 0 && g_cur_fs_hash == RIFT_MAP_FS && r.size >= 32) {
         uint64_t fr = renderer_exec_frame();
-        if (mask_addr && map_frame != fr) {  // (a new frame: the last mask's rows, final if the game has written them)
+        if (mask_addr && rift_map_frame != fr) {  // (a new frame: the last mask's rows, final if the game has written them)
             const float *g = (const float *)(uintptr_t)mask_addr + 33 * 4;
             bool identity = g[0] == 1 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 1 && g[6] == 0 && g[7] == 0;
             if (!identity) {
@@ -4568,12 +4579,12 @@ static const float *rift_cb4_rows(int stage, Range r, uint64_t size, uint32_t *o
         // drawn - every ~50 frames for ~5 standing next to one: the first view, 3x coarser, showed for those
         // frames, a flash of big steps along the edges)
         rift_final_view = !first && final_frame && (fr - final_frame <= 4 || (!wide_off && mask_frame == fr && fr - final_frame <= 60));
-        if (map_frame != fr) memcpy(map_rows, rift_final_view ? final_rows : (const float *)(uintptr_t)r.addr, r.size >= 48 ? 48 : 32);
-        map_frame = fr;
+        if (rift_map_frame != fr) memcpy(map_rows, rift_final_view ? final_rows : (const float *)(uintptr_t)r.addr, r.size >= 48 ? 48 : 32);
+        rift_map_frame = fr;
         *off = 0, *len = size >= 48 ? 48 : 32;
         return map_rows;
     }
-    if (rift_rows_on() && stage == 1 && g_cur_fs_hash == RIFT_MASK_FS && size >= 36 * 16 && map_frame == renderer_exec_frame()) {
+    if (rift_rows_on() && stage == 1 && g_cur_fs_hash == RIFT_MASK_FS && size >= 36 * 16 && rift_map_frame == renderer_exec_frame()) {
         static float mask_rows[12];
         mask_addr = r.addr;
         for (int i = 0; i < 8; i++) mask_rows[i] = map_rows[i] * 0.5f + ((i & 3) == 3 ? 0.5f : 0.0f);
@@ -4648,10 +4659,12 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     // at every draw, as before)
     static int scan_once = -1;
     if (scan_once < 0) scan_once = getenv("LARECOMP_VK_NO_SCAN_ONCE") == NULL;
-    if (k == 4 && stage < 2) {  // (EoW's rift: its map's and mask's rows from one view, in a CPU copy)
+    if (k == 4 && stage < 2) {  // (EoW's rift: its map's and mask's rows from one view, in a copy)
         uint32_t off, len;
         const float *rows = rift_cb4_rows(stage, r, size, &off, &len);
         if (rows) {
+            if (rift_buf[stage].seq == vk_pending_seq() && rift_buf[stage].addr == r.addr && size <= rift_buf[stage].size)
+                return ubo_span((VkSpan){rift_buf[stage].buf, rift_buf[stage].off, NULL}, size);
             static uint8_t buf[0x10000];
             { static int n; if (gw_log(&n)) LOG("[gw] frame %llu fs %016llx: rift %s cb4 %llx+%llu (%s rows, pending dispatches %d, copies %d)\n", GW_AT(), stage ? "mask" : "map", (unsigned long long)r.addr, (unsigned long long)size, rift_final_view ? "final" : "first", ngwp, ngwc); }
             memcpy(buf, (const void *)(uintptr_t)r.addr, size);  // (a CPU copy, not a GPU copy)
@@ -7585,6 +7598,49 @@ static void gwp_wait_k(int stage, const ShaderInfo *si, uint32_t kmask, bool no_
 }
 static void gwp_wait(int stage, const ShaderInfo *si) { gwp_wait_k(stage, si, ~0u, false); }
 
+// (gwc) EoW's rift: its map and mask draws read cb4 with rows of ours in it (rift_cb4_rows), and the rest of it is what a
+// dispatch of this submission has just stored. The block is put together on the GPU: its copy of the results around the
+// rows, the rows written here. With a CPU copy each frame with a rift in view waited for the GPU halfway through (a
+// Retroid Pocket 5 beside one: 26 ms of waits a frame, 36 instead of 44 fps; issue #371). Before the draw's pass begins.
+// The rows are better read without that wait too: they are the last mask's, and a third of the time the game had reset
+// them for its next frame by the end of it.
+// False: the CPU copy, after the wait (no GPU copy of the results, or the map's first view, whose rows are in them).
+// LARECOMP_RIFT_GPU_ROWS=0: always the wait.
+static bool rift_gpu_cb4(int stage) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("LARECOMP_RIFT_GPU_ROWS"); on = !e || atoi(e) != 0; }
+    Range r = st.ubuf[stage][4 - 3];
+    VkDescriptorBufferInfo g;
+    bool ok = on && r.addr && r.size && r.size <= 0x10000 && gwc_find(r.addr, r.size, &g);
+    if (ok && rift_buf[stage].seq == vk_pending_seq() && rift_buf[stage].addr == r.addr && rift_buf[stage].size == r.size &&
+        rift_buf[stage].from == g.buffer && rift_buf[stage].from_off == g.offset && rift_map_frame == renderer_exec_frame())
+        return true;  // (the rift's other pieces: the same block)
+    rift_buf[stage].seq = 0;
+    if (!ok) return false;
+    uint32_t off, len;
+    const float *rows = rift_cb4_rows(stage, r, r.size, &off, &len);
+    if (!rows) return true;  // (as the game has it: cbuf_info binds the GPU's copy)
+    if (stage == 0 && !rift_final_view) {  // (its rows read before the results: chosen again after the wait)
+        rift_map_frame = ~0ull;
+        return false;
+    }
+    vk_end_pass();
+    VkCommandBuffer cb = vk_cmd();
+    VkSpan d = vk_transient(r.size, 256);
+    memcpy(d.ptr + off, rows, len);
+    VkBufferCopy c[2];
+    uint32_t n = 0;
+    if (off) c[n++] = (VkBufferCopy){g.offset, d.off, off};
+    if (off + len < r.size) c[n++] = (VkBufferCopy){g.offset + off + len, d.off + off + len, r.size - off - len};
+    if (n) {
+        rec_CmdCopyBuffer(cb, g.buffer, d.buf, n, c);
+        vk_full_barrier(cb);  // (before the draw reads it)
+    }
+    rift_buf[stage].addr = r.addr, rift_buf[stage].size = r.size, rift_buf[stage].seq = vk_pending_seq();
+    rift_buf[stage].buf = d.buf, rift_buf[stage].off = d.off, rift_buf[stage].from = g.buffer, rift_buf[stage].from_off = g.offset;
+    return true;
+}
+
 // (push_split) Push constants are recorded from guest memory (draw_, "the promoted words"), but a uniform buffer inside
 // one of this submission's GPU copies of a dispatch's results is bound to that copy (cbuf_info): the GPU has those
 // results, guest memory has them only after a wait (renderer_flush writes them back). Without the indirect draws' waits
@@ -8479,11 +8535,13 @@ static void draw_(CmdRec *r, bool indexed) {
         if (renderer_bloom_off(last_hash)) { SKIP(SK_DEBUG_SKIP); return; }
         if (g_debug_frame && getenv("LARECOMP_LOG_FSHASH")) LOG("[fshash] fs=%llx hash %016llx\n", (unsigned long long)fs, (unsigned long long)last_hash);
         g_cur_fs_hash = last_hash;
-        // (the rift's map and mask make their cb4 from a CPU copy, cbuf_info: a dispatch's results in it, GPU-copied
-        // for other draws, are waited for here - with the GPU's copy left aside the mask read stale rows and the
-        // opening dungeon went black, frames ~1650-1860 on an RTX 3080 Ti)
-        if (rift_rows_on() && (last_hash == RIFT_MAP_FS || last_hash == RIFT_MASK_FS))
-            gwp_wait_k(last_hash == RIFT_MAP_FS ? 0 : 1, last_hash == RIFT_MAP_FS ? pr->vi : pr->fi, 1u << 4, true);
+        // (the rift's map and mask have rows of ours in cb4: its block is put together on the GPU, or made on the CPU
+        // after a wait for a dispatch's results in it - without either the mask read stale rows and the opening dungeon
+        // went black, frames ~1650-1860 on an RTX 3080 Ti)
+        if (rift_rows_on() && (last_hash == RIFT_MAP_FS || last_hash == RIFT_MASK_FS)) {
+            int sg = last_hash == RIFT_MAP_FS ? 0 : 1;
+            if (!rift_gpu_cb4(sg)) gwp_wait_k(sg, sg ? pr->fi : pr->vi, 1u << 4, true);
+        }
         extern void widescreen_backdrop_seen(uint64_t hash);
         if (last_hash) widescreen_backdrop_seen(last_hash);
         extern void widescreen_scene_ubo(const float *u, uint64_t size);  // (the camera's view-projection)
