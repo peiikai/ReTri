@@ -1250,6 +1250,12 @@ void output_scale_size_for(int mode, double dw, double dh, bool reshape_allowed,
     size_3d(ax, ay, w, h);
 }
 
+double output_scale_area(int mode, double dw, double dh, bool reshape_allowed) {
+    double ax, ay;
+    alloc_scale(mode, dw, dh, window_shape(dw, dh, reshape_allowed), &ax, &ay);
+    return ax * ay;
+}
+
 void output_scale(double dw, double dh, bool reshape_allowed, double now, double game_ms, double win_ms, OutScale *o) {
     double fit = fmin(dw / 1920.0, dh / 1080.0);
     static double wide_test = -1;

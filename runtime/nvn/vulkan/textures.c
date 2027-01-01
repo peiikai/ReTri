@@ -201,6 +201,7 @@ bool renderer_texture_out(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;
     return b && b->out;
 }
+void renderer_alloc_scale(float *ax, float *ay) { *ax = g_al_x; *ay = g_al_y; }
 // The tap scale of the ambient occlusion's own blurs: see metal.m renderer_ao_blur_scale.
 float renderer_ao_blur_scale(NvnTexture *t) {
     TexBackend *b = t ? (TexBackend *)t->backend : NULL;

@@ -148,3 +148,6 @@ int plat_proc_wait(PlatProc p, bool block) {
 }
 
 const char *plat_cloud_synced(const char *dir) { (void)dir; return NULL; }
+
+// (macOS compresses and swaps: free pages say little; Metal's own limit is used, metal.m renderer_memory_free)
+uint64_t plat_mem_available_bytes(void) { return 0; }

@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone and iPad: the title screen and the file list now work by touch, as in LAS Recomp. "Tap to start"
   shows on the title, and "Tap a file to play" on the file list, where a tap on a file picks it. Both are in the
   menu language (#302).
+- A question before a resolution applies that may need more memory than the device has free, since the game could
+  close (#368). If the graphics driver refuses the memory, the resolution goes back by itself. If the game closes
+  within 20 seconds of such a change, the next start goes back to the last resolution that worked and says so.
 
 ### Changed
 - Android without a direct view of the game's memory (Turnip drivers, and phones with less than 10 GB of RAM): models

@@ -17,6 +17,8 @@
 #include "imgui.h"
 #include "i18n.h"
 #include "live_preview.h"
+#include "res_guard_ui.h"
+#include "../nvn/res_guard.h"
 #include "option_rows.h"
 #include "imgui_internal.h"  // (NavCursorVisible)
 #include "osk.h"
@@ -97,7 +99,7 @@ struct QEvent {
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static std::vector<QEvent> q_events;
 static float g_pixel_density = 1;
-static int g_win_px_w = 1, g_win_px_h = 1;  // (touch positions come normalized)
+int g_win_px_w = 1, g_win_px_h = 1;  // (touch positions come normalized)
 static std::atomic<int> g_safe_l{0}, g_safe_t{0}, g_safe_r{0}, g_safe_b{0};  // insets, pixels (phones: notch, home bar)
 #if PLAT_TOUCH
 // (runtime/hle/hud_corners.c) the side insets as a share of the window's width
@@ -818,8 +820,11 @@ static void tab_display(void) {
         preview_text(LN("Configure the resolution used for rendering the game. Higher values are more demanding on "
                         "your graphics hardware."), note);
         if (dyn) opt_disable_next(), opt_needs_next("Dynamic resolution", "Off");
-        if (opt_preview("Resolution", &ri, res, NRES, rdef, d, false))
-            g_settings.res_mode = res_mode[ri], g_settings.res_auto = false;
+        if (opt_preview("Resolution", &ri, res, NRES, rdef, d, false)) {
+            // (more memory than there is free: asked first, before the preview shows it)
+            if (res_guard_ask(res_mode[ri], false, g_win_px_w, g_win_px_h, widescreen_allowed())) res_guard_ui_ask(res_mode[ri], false);
+            else g_settings.res_mode = res_mode[ri], g_settings.res_auto = false;
+        }
         // the frame rate at this resolution (user 2026-11-20): the game's own 30 / 60 switch is off (#41), so it's
         // the player's - linked under Resolution as FPS target is under Dynamic, and set aside with it while Dynamic
         // is on. Live: the game reads it every frame (pace.c rt_other_fps_limit).
@@ -840,7 +845,11 @@ static void tab_display(void) {
                  L("Raises and lowers the resolution as needed to hold your FPS target, up to your screen's resolution. "
                    "The Resolution setting is set aside while it's on."),
                  now[0] ? "\n\n" : "", now);
-        if (opt_toggle("Dynamic resolution", &g_settings.dyn_res, false, d)) dyn = g_settings.dyn_res;
+        if (opt_toggle("Dynamic resolution", &dyn, false, d)) {
+            if (dyn && res_guard_ask(g_settings.res_mode, true, g_win_px_w, g_win_px_h, widescreen_allowed()))
+                dyn = false, res_guard_ui_ask(g_settings.res_mode, true);
+            g_settings.dyn_res = dyn;
+        }
     }
     // FPS target and Minimum resolution on Dynamic's line (user 2026-11-12): what it holds and how low it goes, both
     // Dynamic's own - greyed out while it's off (with a resolution of the player's, the frame pacer decides)
@@ -1914,7 +1923,7 @@ static void bar_draw(ImGuiIO &io, float scale) {
     // the keys
     // (not under the crash reports question either: drawn after the bar, it would get the same Return / A - PR #260's
     // Windows run)
-    if (!ui_text_busy() && g_ask < 0 && g_notice.empty() && !crashreport_should_ask()) {
+    if (!ui_text_busy() && g_ask < 0 && g_notice.empty() && !crashreport_should_ask() && !res_guard_ui_up()) {
         auto pressed = [](ImGuiKey a, ImGuiKey b, ImGuiKey c) {
             return ImGui::IsKeyPressed(a) || ImGui::IsKeyPressed(b) || ImGui::IsKeyPressed(c);
         };
@@ -2291,6 +2300,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     const double tw = target_w, th = target_h;
 #endif
     notice_take();  // (a save failed: the menu opens with it)
+    static bool res_closes;  // (the resolution went back: the same; the menu closes with its OK)
+    if (res_guard_ui_up() && !g_open.load()) set_open(true), res_closes = true;
     bool open = g_open.load();
     bool la = !game_other();  // (another game on the engine: none of LA's overlays - they read LA's game state)
     bool kbd = g_kbd.load() == 1;
@@ -2444,12 +2455,16 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     if (open && preview_active()) {  // (the live preview: the game, a panel at the bottom)
         if (PLAT_TOUCH) preview_safe_area(g_safe_l, g_safe_t, g_safe_r, g_safe_b);  // (the menu window's)
         menu_preview_frame(scale, g_menu_font, g_menu_font_big);
+        res_guard_ui_popup(scale, g_menu_font, g_menu_font_big);
         menu_sfx_frame(true);
     } else if (open) {
         // A page open: the bar goes up and the page has the whole screen (user 2026-11-03); B brings the bar down again
         int page = g_page.load();
         if (page < 0) bar_draw(io, scale), ask_popup(scale), notice_popup(scale), crash_consent_popup(scale, g_menu_font_big);
         else g_bar_t0 = -1;
+        bool asked = res_guard_ui_up();  // (its B / Esc is not the page's too, below)
+        if (!crashreport_should_ask() && res_guard_ui_popup(scale, g_menu_font, g_menu_font_big) && res_closes) set_open(false);
+        if (!res_guard_ui_up()) res_closes = false;
         static int shown = -1;  // (a page just opened takes ImGui's focus)
         if (page < 0) shown = -1;
         if (page >= 0) {
@@ -2511,7 +2526,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
                 }
             }
 
-            bool any_popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before
+            bool any_popup = asked || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId), typing = ui_text_busy();  // (before
             g_page_x = PLAT_TOUCH && (page == BAR_COSMETICS || page == BAR_CHEATS), g_page_x_scale = scale;
             tabs_body(scale, true, NULL, only[page]);                                             //  the pages run)
             g_page_x = false;

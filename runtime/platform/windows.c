@@ -230,6 +230,12 @@ static BOOL CALLBACK tsc_calibrate(PINIT_ONCE o, PVOID p, PVOID *c) {
     return TRUE;
 }
 #endif
+uint64_t plat_mem_available_bytes(void) {  // (free RAM, or what is left of the commit limit when that is less)
+    MEMORYSTATUSEX m = {.dwLength = sizeof m};
+    if (!GlobalMemoryStatusEx(&m)) return 0;
+    return m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile;
+}
+
 uint64_t plat_mem_used_bytes(void) {  // (private bytes: Task Manager's Memory column)
     PROCESS_MEMORY_COUNTERS_EX pm = {.cb = sizeof pm};
     return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm) ? pm.PrivateUsage : 0;

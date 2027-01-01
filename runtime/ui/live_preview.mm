@@ -15,6 +15,7 @@ extern "C" {
 #include "i18n.h"
 #include "live_preview.h"
 #include "../input_bind.h"
+#include "res_guard_ui.h"
 #include "option_rows.h"
 #include "pad_nav.h"
 #include "plastic.h"
@@ -141,6 +142,7 @@ bool preview_draw(float scale, ImFont *font, ImFont *font_big, void (*page)(void
     bool b = pressed({ImGuiKey_GamepadFaceRight, ImGuiKey_Escape}, false);  // (its sound: menu_sfx_frame)
     bool y = pressed({ImGuiKey_GamepadFaceUp}, false);  // (the menus' Option button: Reset to default)
     pad_in_use(P.orig < 0);
+    if (res_guard_ui_up()) left = right = a = b = y = click = false;  // (its question is over the panel)
     int clicked = -1;
     if (click)
         for (int i = 0; i < 7; i++)

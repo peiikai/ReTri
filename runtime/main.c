@@ -24,6 +24,7 @@
 #include "rando.h"
 #include "discord.h"
 #include "update.h"
+#include "nvn/res_guard.h"
 
 const char *g_romfs_dir;
 
@@ -201,6 +202,7 @@ static void reboot_idle(void) {  // (main thread, while guest threads stop) keep
 
 static void teardown(void) {
     uint64_t t0 = plat_now_ns();
+    res_guard_clean("the game was reset");  // (first: closing the window while the threads stop is a normal quit too)
     kernel_stop_threads(reboot_idle);
     { extern void audio_stop_all(void); audio_stop_all(); }  // (before backend_reset unmaps a placed heap: audio.c)
     backend_clear_window();

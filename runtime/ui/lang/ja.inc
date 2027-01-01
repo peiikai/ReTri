@@ -785,6 +785,11 @@
 {"Reset to vanilla", "通常の設定に戻す"},
 // runtime/ui/rando_tab.mm
 {"The randomizer is coming in a later version.", "ランダマイザーは今後のバージョンで追加されます。"},
+// runtime/ui/res_guard_ui.mm
+{"%s may need more memory than this device has free, and the game could close. Use it anyway?", "%sには、この端末の空きメモリより多くのメモリが必要になる場合があり、ゲームが終了することがあります。それでも使いますか？"},
+{"%s needs more memory than this device can give. The resolution is back at %s.", "%sには、この端末で使える量より多くのメモリが必要です。解像度を%sに戻しました。"},
+{"The game closed soon after the resolution changed to %s. It is back at %s.", "解像度を%sに変えた直後にゲームが終了しました。%sに戻しました。"},
+{"Use it anyway", "それでも使う"},
 // runtime/ui/save_editor.mm
 {"Max out everything", "すべて最大にする"},
 {"Every heart, item, upgrade, song, instrument and dungeon key, full ammo, 9999 rupees, all 50 Secret Seashells and 5 Golden Leaves.", "ハート、アイテム、アップグレード、歌、楽器、ダンジョンのカギをすべて入手、弾数満タン、9999ルピー、ヒミツの貝がら50個、黄金の葉っぱ5枚。"},

@@ -785,6 +785,11 @@
 {"Reset to vanilla", "恢復為原版"},
 // runtime/ui/rando_tab.mm
 {"The randomizer is coming in a later version.", "隨機化將在之後的版本推出。"},
+// runtime/ui/res_guard_ui.mm
+{"%s may need more memory than this device has free, and the game could close. Use it anyway?", "%s 需要的記憶體可能超過此裝置的可用記憶體，遊戲可能會關閉。仍要使用嗎？"},
+{"%s needs more memory than this device can give. The resolution is back at %s.", "%s 需要的記憶體超過此裝置所能提供的。解析度已恢復為 %s。"},
+{"The game closed soon after the resolution changed to %s. It is back at %s.", "解析度改為 %s 後不久，遊戲關閉了。現已恢復為 %s。"},
+{"Use it anyway", "仍要使用"},
 // runtime/ui/save_editor.mm
 {"Max out everything", "全部最大"},
 {"Every heart, item, upgrade, song, instrument and dungeon key, full ammo, 9999 rupees, all 50 Secret Seashells and 5 Golden Leaves.", "所有心、道具、升級、歌曲、樂器和迷宮鑰匙，彈藥全滿，9999盧比，50個秘密貝殼全部，以及5片黃金葉子。"},
