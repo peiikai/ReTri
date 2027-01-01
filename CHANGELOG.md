@@ -132,6 +132,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android: menus in Chinese, Japanese and Korean showed "?" instead of the characters (#246).
 - Android 17: the app closed at once on start. The phone's Chinese, Japanese and Korean font is a kind ReTri
   can't read, so ReTri skips it and uses its own fonts (#270).
+- Android, iPhone, iPad and Linux: Japanese menu text drawn with ReTri's own Japanese font is no longer about 1.4 times
+  as large as the menus' other text.
 - Settings > Interface: Back in the Notifications list goes back to the left column instead of closing
   Settings.
 - Sharp HUD: with Dynamic resolution at its top, SMAA works again. The upscaled image no longer picks up a thin
