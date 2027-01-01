@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Android: the game no longer closes as it starts on phones and tablets whose Arm Mali driver writes shader build
+  details the game didn't ask for, such as the vivo Pad3 Pro (#369).
 - Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
   cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
