@@ -180,7 +180,8 @@ static uint64_t next_thread_id = 0x50;
 // ------------------------------------------------------------------ in-place reboot
 // Recompiled guest code can't be killed from outside, so a reboot (runtime/main.c) sets g_rt_unwind, wakes every
 // waiting thread, and each guest thread longjmps back to thread_main at its next safe point: rt_svc (entry and
-// exit), an HLE call (runtime/dispatch.c), or a kernel wait (which returns early while g_rt_unwind is set). The
+// exit), an HLE call (runtime/dispatch.c), a kernel wait (which returns early while g_rt_unwind is set), or the way
+// back in a loop that spins until another thread changes a value (runtime/gen/module.cpp `spins`). The
 // frames dropped are recompiled code (its state lives in guest memory, which is wiped next) and HLE functions;
 // none of those hold a host lock across a call into the guest, so nothing stays locked. svcExitThread ends a
 // thread the same way.
