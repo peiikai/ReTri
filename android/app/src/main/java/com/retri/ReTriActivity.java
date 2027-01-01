@@ -146,19 +146,19 @@ public class ReTriActivity extends SDLActivity {
     }
 
     // The package into <external files>/drivers, in place of any there; its name, or "" (not a .zip / .so, or the copy
-    // failed)
-    private String copyDriver(Uri f) {
+    // failed). This and the next four are DriverShortcutActivity's too.
+    static String copyDriver(android.content.Context ctx, Uri f) {
         String name = "driver.zip";
-        try (Cursor c = getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+        try (Cursor c = ctx.getContentResolver().query(f, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
         } catch (Exception ignored) {
         }
         String low = name.toLowerCase();
         if ((!low.endsWith(".zip") && !low.endsWith(".so")) || name.contains("/")) return "";
-        File dir = new File(getExternalFilesDir(null), "drivers");
+        File dir = new File(ctx.getExternalFilesDir(null), "drivers");
         deleteTree(dir);
         dir.mkdirs();
-        try (InputStream in = getContentResolver().openInputStream(f); OutputStream o = new FileOutputStream(new File(dir, name))) {
+        try (InputStream in = ctx.getContentResolver().openInputStream(f); OutputStream o = new FileOutputStream(new File(dir, name))) {
             if (in == null) return "";
             byte[] buf = new byte[1 << 16];
             for (int k; (k = in.read(buf)) > 0; ) o.write(buf, 0, k);
@@ -169,9 +169,21 @@ public class ReTriActivity extends SDLActivity {
         }
     }
 
+    static void dropDriverPackage(android.content.Context ctx) {
+        deleteTree(new File(ctx.getExternalFilesDir(null), "drivers"));
+        deleteTree(new File(ctx.getFilesDir(), "drivers"));
+    }
+
+    static boolean hasDriverPackage(android.content.Context ctx) {
+        File[] custom = new File(ctx.getExternalFilesDir(null), "drivers").listFiles((dir, n) -> n.endsWith(".so") || n.endsWith(".zip"));
+        return custom != null && custom.length > 0;
+    }
+
+    static boolean hasRun() { return self != null; }  // (in this process: a driver is loaded)
+    static boolean isOpen() { return self != null && !self.isDestroyed(); }
+
     public void useSystemDriver() {
-        deleteTree(new File(getExternalFilesDir(null), "drivers"));
-        deleteTree(new File(getFilesDir(), "drivers"));
+        dropDriverPackage(this);
         nativeDriverPicked("-");
     }
 
@@ -244,11 +256,9 @@ public class ReTriActivity extends SDLActivity {
         b.setNegativeButton(dlgRetry ? "Try again" : "Close", (d, w) -> {
             synchronized (dlgLock) { dlgDone = true; dlgLock.notifyAll(); }
         });
-        File[] custom = new File(getExternalFilesDir(null), "drivers").listFiles((dir, n) -> n.endsWith(".so") || n.endsWith(".zip"));
-        if (custom != null && custom.length > 0)
+        if (hasDriverPackage(this))
             b.setNeutralButton("Use the phone's own driver", (d, w) -> {
-                deleteTree(new File(getExternalFilesDir(null), "drivers"));
-                deleteTree(new File(getFilesDir(), "drivers"));
+                dropDriverPackage(this);
                 restartApp();
             });
         b.show();
@@ -623,8 +633,30 @@ public class ReTriActivity extends SDLActivity {
         PlayService.start(this);  // (keeps the game alive at the home screen: PlayService.java)
     }
 
+    // ---- the battery for Show advanced information (runtime/platform/android_device.c): from the first time it shows,
+    // the system's own broadcast, sent at once and then on each change
+    static native void nativeBattery(int percent, int decidegrees);
+    private android.content.BroadcastReceiver battery;
+
+    public void watchBattery() {
+        runOnUiThread(() -> {
+            if (battery != null) return;
+            battery = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context c, Intent i) {
+                    int level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 0);
+                    nativeBattery(level >= 0 && scale > 0 ? level * 100 / scale : -1,
+                                  i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0));
+                }
+            };
+            registerReceiver(battery, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        });
+    }
+
     @Override
     protected void onDestroy() {
+        if (battery != null) unregisterReceiver(battery);
         PlayService.stop(this);
         super.onDestroy();
     }
@@ -633,14 +665,14 @@ public class ReTriActivity extends SDLActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == PICK_DRIVER_RECOVER) {
             Uri f = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            String name = f != null ? copyDriver(f) : "";
+            String name = f != null ? copyDriver(this, f) : "";
             if (!name.isEmpty()) restartApp();
             else showDriverError(f != null ? "That file isn't a driver package (.zip or .so)." : null);
             return;
         }
         if (requestCode == PICK_DRIVER) {
             Uri f = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            if (f != null) new Thread(() -> nativeDriverPicked(copyDriver(f)), "copy-driver").start();
+            if (f != null) new Thread(() -> nativeDriverPicked(copyDriver(this, f)), "copy-driver").start();
             return;
         }
         if (requestCode == PICK_FILES) {

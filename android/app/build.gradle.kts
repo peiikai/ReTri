@@ -108,12 +108,18 @@ val prepareReTri by tasks.registering {
         // the game code builder's compiler (android/deps/build_gen_deps.sh): zig as lib*.so, the only files Android
         // runs from an app (the generator itself is in libmain.so: runtime/gen/)
         listOf("zig/libzig.so").map { deps.resolve("gen/$it") }
-    inputs.files(res.values, libs)
+    val shortcuts = file("src/main/shortcuts.xml")  // (the app icon's long-press menu, with this build's id)
+    val appId = android.defaultConfig.applicationId!!
+    inputs.files(res.values, libs, shortcuts)
+    inputs.property("appId", appId)
     outputs.dir(gen)
     doLast {
         val out = gen.get().asFile
         // (cleared first: a checkout built before kept the Python generator's libraries here, and they shipped)
         out.resolve("jniLibs").deleteRecursively()
+        val xml = out.resolve("res/xml/shortcuts.xml")
+        xml.parentFile.mkdirs()
+        xml.writeText(shortcuts.readText().replace("\${applicationId}", appId))
         for (lib in libs) lib.copyTo(out.resolve("jniLibs/arm64-v8a/${lib.name}"), overwrite = true)
         for ((name, f) in res) f.copyTo(out.resolve("assets/res/$name"), overwrite = true)
     }

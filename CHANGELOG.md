@@ -36,6 +36,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone and iPad: the title screen and the file list now work by touch, as in LAS Recomp. "Tap to start"
   shows on the title, and "Tap a file to play" on the file list, where a tap on a file picks it. Both are in the
   menu language (#302).
+- Android: hold the app's icon for "Choose a driver package" and "Use the phone's own driver", for when a driver keeps
+  ReTri from getting to its settings (from LAS Recomp, by mamcjr).
+- Android: Show FPS > Show advanced information also shows the battery's charge and temperature, and the chip's
+  temperature where the phone lets apps read it (from LAS Recomp, by mamcjr).
 
 ### Changed
 - Android without a direct view of the game's memory (Turnip drivers, and phones with less than 10 GB of RAM): models
@@ -63,6 +67,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   v26.3.0-R6") instead of its library file's name, and the advanced FPS overlay shows it too (from LAS Recomp).
 
 ### Fixed
+- Android 15 and older: Qualcomm's recent driver packages (891.x) load. A function they need is new in Android 16, so
+  the phone's own driver ran instead (from LAS Recomp, by mamcjr).
 - Linux and Android with software write tracking (AMD on Linux, Mali, and now Turnip): a change to a model could be
   missed, or a file read cut short, when it fell in the same instant as the renderer's check for changes (#371).
 - Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
