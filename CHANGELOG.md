@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Return to Launcher and Reset no longer hang now and then when used while a place loads.
+- Android: the game no longer closes as it starts on phones and tablets whose Arm Mali driver writes shader build
+  details the game didn't ask for, such as the vivo Pad3 Pro (#369).
 - Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
   cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
@@ -33,6 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone, iPad and Linux: Korean text no longer shows boxes or question marks when no Switch font was
   imported, in the game and in the menus. ReTri now ships a Korean font for them. On Android the menus in
   Chinese also no longer show question marks.
+- Android 17: ReTri skips the phone's Chinese, Japanese and Korean font, which is a kind it can't read, and uses its
+  own fonts, so the app starts there with the new menu fonts above.
 - Windows: no more short dropouts in the game's sound. Tiny gaps of silence, about 35 a second, made it sound
   rough on some PCs.
 - Audio Output set to 5.1 no longer makes the game much quieter on stereo speakers and headphones: a device with
@@ -48,6 +52,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone and iPad: the on-screen Y and X buttons no longer keep Link's bow and bombs once you play as Zelda, or
   after leaving Swordfighter Form. They are empty when nothing is on them, and on the title screen and the file list
   they no longer show the icons from the game you just left (#367).
+- Android, iPhone and iPad: with the on-screen controls up, the game's own Y and X buttons and the map no longer show in
+  their usual places for a few seconds after a door or a loading screen, on top of the on-screen buttons. The app also
+  no longer keeps a processor core busy looking for the map in rooms that have none (#395).
 - The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
   right away. No button was highlighted and they did nothing until a direction was pressed.
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
