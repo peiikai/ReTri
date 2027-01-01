@@ -355,7 +355,7 @@ static void pick_device(void) {
 }
 
 // The GPU's PCI-style vendor ID (0x5143 Qualcomm, 0x13B5 Arm, ...); 0 before a device is picked. Android's start
-// screen offers driver packages only on Adreno (runtime/ui/launcher.mm driver_rows).
+// screen describes the driver packages by it (runtime/ui/launcher.mm driver_rows).
 uint32_t vk_gpu_vendor(void) { return g_vk.phys ? g_vk.props.vendorID : 0; }
 // The GPU's name as its driver gives it ("Turnip Adreno (TM) 740"); "" before a device is picked. The FPS overlay
 // (exec.c) and Android's Vulkan driver row (launcher.mm driver_rows) show the same one.
@@ -929,11 +929,35 @@ static void create_device(void) {
     VkPhysicalDeviceMaintenance5FeaturesKHR have_m5 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
     if (pbin_ext) have_pbin.pNext = &have_m5, have_m5.pNext = have.pNext, have.pNext = &have_pbin;
 #endif
+    // ... and the ones turned on below (#1016: asking for a feature the driver doesn't list fails the whole device with
+    // VK_ERROR_FEATURE_NOT_PRESENT; PurpleVK / Turnip on an Adreno 620 stopped there)
+    VkPhysicalDeviceVulkan11Features have11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    if (g_vk.api >= VK_API_VERSION_1_2) have11.pNext = have.pNext, have.pNext = &have11;  // (a 1.2 structure, as have12)
+    if (g_vk.api >= VK_API_VERSION_1_3) have13.pNext = have.pNext, have.pNext = &have13;
+    VkPhysicalDeviceCustomBorderColorFeaturesEXT have_cbc = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT};
+    if (g_vk.custom_border) have_cbc.pNext = have.pNext, have.pNext = &have_cbc;
+    VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT have_div = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT};
+    if (g_vk.divisor) have_div.pNext = have.pNext, have.pNext = &have_div;
+    VkPhysicalDeviceFaultFeaturesEXT have_ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    if (fault) have_ff.pNext = have.pNext, have.pNext = &have_ff;
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
 #ifdef __ANDROID__
     if (g_vk.api >= VK_API_VERSION_1_2 && !have12.samplerMirrorClampToEdge) g_vk.mirror_clamp = false;  // (optional there)
     if (!g_vk.mirror_clamp) LOG("[vk] no mirror clamp to edge: mirrored repeat\n");
 #endif
+    // (an extension listed without its feature: left on in the list, unused)
+    if (g_vk.custom_border && !(have_cbc.customBorderColors && have_cbc.customBorderColorWithoutFormat)) {
+        g_vk.custom_border = false;
+        LOG("[vk] custom border colors: the extension without the feature (colors %u, without format %u): not used\n",
+            have_cbc.customBorderColors, have_cbc.customBorderColorWithoutFormat);
+    }
+    if (g_vk.divisor && !have_div.vertexAttributeInstanceRateDivisor) {
+        g_vk.divisor = false;
+        LOG("[vk] vertex attribute divisor: the extension without the feature: not used\n");
+    }
+    if (fault && !have_ff.deviceFault) fault = false, g_fault_ext = false;
     bool eds_feature = false;  // (set below, by driver: VK_EXT_extended_dynamic_state's feature enabled at device creation)
     {   // what the driver offers for building pipelines (one line, for #92 reports)
         VkPhysicalDeviceDriverProperties drv = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -1117,7 +1141,7 @@ static void create_device(void) {
                                             .storageBuffer8BitAccess = have12.storageBuffer8BitAccess,
                                             .scalarBlockLayout = have12.scalarBlockLayout, .bufferDeviceAddress = g_vk.bda, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
-                                            .storageBuffer16BitAccess = VK_TRUE, .pNext = &f12};
+                                            .storageBuffer16BitAccess = have11.storageBuffer16BitAccess, .pNext = &f12};  // (no shader declares it)
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, .deviceFault = VK_TRUE,
                                            .pNext = &f11};
     VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = fault ? (void *)&ff : (void *)&f11};
@@ -1217,6 +1241,23 @@ static void create_device(void) {
                                   .queueCount = 1, .pQueuePriorities = &prio};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext};
+    {   // the features asked for that the driver doesn't list: the reason a VK_ERROR_FEATURE_NOT_PRESENT below (#1016)
+        char miss[256] = "";
+#define VK_WANT(on, has, name) if ((on) && !(has)) snprintf(miss + strlen(miss), sizeof miss - strlen(miss), " %s", name)
+        if (g_vk.api >= VK_API_VERSION_1_3) {  // (below, each of these is optional or an extension's own: c_base above)
+            VK_WANT(f13.dynamicRendering, have13.dynamicRendering, "dynamicRendering");
+            VK_WANT(f13.synchronization2, have13.synchronization2, "synchronization2");
+            VK_WANT(f13.shaderDemoteToHelperInvocation, have13.shaderDemoteToHelperInvocation, "shaderDemoteToHelperInvocation");
+            VK_WANT(f13.shaderTerminateInvocation, have13.shaderTerminateInvocation, "shaderTerminateInvocation");
+            VK_WANT(f13.maintenance4, have13.maintenance4, "maintenance4");
+        }
+        if (g_vk.api >= VK_API_VERSION_1_2) {
+            VK_WANT(f12.timelineSemaphore, have12.timelineSemaphore, "timelineSemaphore");
+            VK_WANT(f12.bufferDeviceAddress, have12.bufferDeviceAddress, "bufferDeviceAddress");
+        }
+#undef VK_WANT
+        if (miss[0]) LOG("[vk] features this backend needs that the driver doesn't list:%s\n", miss);
+    }
     VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
 #ifdef __ANDROID__
     volkLoadDevice(g_vk.dev);
@@ -2441,6 +2482,11 @@ void ui_window_init(void) {
     atexit(quick_exit_handler);
     settings_load();
     input_apply_background();  // controllers in the background: "Allow background inputs" (Controls tab)
+#ifdef __ANDROID__
+    // SDL marks the end of each poll with an event of its own, and on Android adding any event wakes the wait it is about
+    // to start: SDL_WaitEventTimeout never slept, and ui_run kept a whole core busy (~1.5 ms a frame on a Retroid Pocket 6).
+    SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) FATAL("SDL_Init: %s\n", SDL_GetError());
     input_load_user_mappings();
     int win_w = 1280, win_h = 720;
@@ -2520,13 +2566,18 @@ void backend_clear_window(void) {
     if (g_vk.dev && vk_frame_begin(black)) vk_frame_end(NULL);
 }
 
+#ifdef __ANDROID__
+#define UI_WAIT_MS 4  // (touches and most controllers wake the wait; one SDL reads itself, over USB, is read only between waits)
+#else
+#define UI_WAIT_MS 16
+#endif
 int ui_run(void) {
     ui_window_init();
     atomic_store(&ui_ready, true);
     for (;;) {
         if (rt_reboot_requested()) return rt_reboot_requested();  // (runtime/main.c tears the game down)
         SDL_Event e;
-        while (SDL_WaitEventTimeout(&e, 16)) {
+        while (SDL_WaitEventTimeout(&e, UI_WAIT_MS)) {
             input_rumble_poll();
             if (e.type == SDL_EVENT_QUIT) {
                 input_rumble_stop();

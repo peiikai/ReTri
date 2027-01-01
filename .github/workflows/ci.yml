@@ -4,8 +4,8 @@
 # unless a Mac runner of our own is set (vars.MAC_RUNNER): GitHub bills a macOS minute as ten (docs/ci.md). Nothing
 # is published.
 # Feature tests that need no game files go in as steps here, not as workflows of their own.
-# Left out until they build again (each stubs runtime symbols that have moved since LAS Recomp): tools/test_save.py,
-# test_dynres.py, test_pace.py, test_shadow_map.py, test_active_pad.c. tools/test_gen_cpp.py needs game files.
+# Left out until they build again (each stubs runtime symbols that have moved since LAS Recomp):
+# tools/test_dynres.py, test_pace.py, test_shadow_map.py, test_active_pad.c. tools/test_gen_cpp.py needs game files.
 # By hand, every job (macOS and iOS too): gh workflow run ci.yml --ref <branch>
 name: CI
 on:
@@ -118,6 +118,8 @@ jobs:
         run: python3 tools/test_powerup_music.py
       - name: Arabic text regression tests
         run: python3 tools/test_arabic.py
+      - name: Arabic in the menus (joined letters, order, wrapping)
+        run: python3 tools/test_menu_rtl.py
       - name: Text speed hook
         run: python3 tools/test_text_speed.py
       - name: Sharp text (the glyph sheet at twice the size)
@@ -151,6 +153,8 @@ jobs:
           clang -O1 -Wall -Wextra -Werror -I runtime tools/test_desktop_entry.c runtime/desktop_entry.c -o build/test-desktop-entry
           rm -rf build/desktop-test && mkdir -p build/desktop-test
           build/test-desktop-entry build/desktop-test
+      - name: Save tests (a commit lands whole or not at all)
+        run: python3 tools/test_save.py
       - name: Game-files delete guard (links, outside the data folder)
         run: DEPS="$HOME/sdl3" python3 tools/test_delete_guard.py
       - name: Mods list (order, overlaps, emulator layouts, zip import)
@@ -213,6 +217,11 @@ jobs:
         run: |
           clang -std=gnu11 -O1 -pthread tools/test_vk_fence_seq.c -o build/test-vk-fence-seq
           build/test-vk-fence-seq
+      - name: ASTC decode threads
+        run: |
+          clang -std=gnu11 -O2 -Wall -Wextra -pthread -I"$HOME/sdl3/include" tools/test_decode_pool.c runtime/nvn/astc.c -o build/test-decode-pool
+          build/test-decode-pool
+          LARECOMP_ASTC_THREADS=0 build/test-decode-pool
       - name: BC texture decoder
         run: python3 tools/test_bc_decode.py
       - name: SIMD rounding and host-state regression
@@ -297,6 +306,8 @@ jobs:
         run: python3 tools/test_powerup_music.py
       - name: Arabic text regression tests
         run: python3 tools/test_arabic.py
+      - name: Arabic in the menus (joined letters, order, wrapping)
+        run: python3 tools/test_menu_rtl.py
       - name: Text speed hook
         run: python3 tools/test_text_speed.py
       - name: Sharp text (the glyph sheet at twice the size)
@@ -325,6 +336,8 @@ jobs:
           clang -O1 -Wall -Wextra -Werror -I runtime tools/test_desktop_entry.c runtime/desktop_entry.c -o build/test-desktop-entry
           rm -rf build/desktop-test && mkdir -p build/desktop-test
           build/test-desktop-entry build/desktop-test
+      - name: Save tests (a commit lands whole or not at all)
+        run: python3 tools/test_save.py
       - name: Game-files delete guard (links, outside the data folder)
         run: DEPS="$HOME/sdl3" python3 tools/test_delete_guard.py
       - name: Mods list (order, overlaps, emulator layouts, zip import)
@@ -430,6 +443,8 @@ jobs:
         run: python3 tools/test_powerup_music.py
       - name: Arabic text regression tests
         run: python3 tools/test_arabic.py
+      - name: Arabic in the menus (joined letters, order, wrapping)
+        run: python3 tools/test_menu_rtl.py
       - name: AVX-512 loops against the plain ones (the plain ones alone when the runner has no AVX-512)
         run: |
           clang -O2 -Iruntime tools/test_avx512.c runtime/avx512.c runtime/nvn/tegra.c -o build/test-avx512.exe
@@ -437,6 +452,8 @@ jobs:
           LARECOMP_AVX512=0 build/test-avx512
       - name: Settings regression tests
         run: python3 tools/test_settings.py
+      - name: Save tests (a commit lands whole or not at all)
+        run: python3 tools/test_save.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
       - name: Mods list (order, overlaps, emulator layouts, zip import)
@@ -567,6 +584,8 @@ jobs:
         run: python3 tools/test_powerup_music.py
       - name: Arabic text regression tests
         run: python3 tools/test_arabic.py
+      - name: Arabic in the menus (joined letters, order, wrapping)
+        run: python3 tools/test_menu_rtl.py
       - name: Game-files delete guard (junctions, outside the data folder)
         run: python3 tools/test_delete_guard.py
       - name: Mods list (order, overlaps, emulator layouts, zip import)
@@ -702,8 +721,12 @@ jobs:
         run: python3 tools/test_powerup_music.py
       - name: Arabic text regression tests
         run: python3 tools/test_arabic.py
+      - name: Arabic in the menus (joined letters, order, wrapping)
+        run: python3 tools/test_menu_rtl.py
       - name: Settings regression tests
         run: python3 tools/test_settings.py
+      - name: Save tests (a commit lands whole or not at all)
+        run: python3 tools/test_save.py
       - name: Game-files delete guard (links, outside the data folder)
         run: python3 tools/test_delete_guard.py
       - name: Mods list (order, overlaps, emulator layouts, zip import)

@@ -7,13 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- Mods (#263): a Mods page on the start screen. Add a mod as a .zip (on Android, iPhone and iPad
-  through the system's file picker) or put its folder in `mods` in the data folder, then turn it on or off, change the
-  order or remove it. A mod's `romfs` replaces or adds game files when the game starts; mods made for Switch emulators
-  work as they are. See docs/mods.md.
+- Mods (#263): a Mods page on the start screen. Add a mod as a .zip (on Android, iPhone and iPad through the system's
+  file picker) or put its folder in `mods` in the data folder, then turn it on or off, change the order or remove it.
+  Adding a newer .zip of a mod updates it in its place. A mod's `romfs` replaces or adds game files when the game
+  starts; mods made for Switch emulators work as they are. See docs/mods.md.
 - Language mods: a translation can be a mod, right-to-left languages like Arabic included. While it's on, the game
   plays in that language whatever Settings > Language says; the menus keep the player's language. Arabic text is
   joined and laid out right to left (7akeem0's work, #313). See docs/mods.md, "Language mods".
+- Mods page: Arabic mod names and descriptions are joined and read right to left, and Russian, Japanese and Korean names
+  are each drawn in their own script's font.
 - Settings > Language: English (UK). The game shows dates day first, as on a British console; the old English is
   now English (US). Auto picks English (UK) for British, Irish, Australian and New Zealand English.
 - Controller pop-up: a small notice in the top right corner when a controller connects or disconnects, on the start
@@ -36,6 +38,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   menu language (#302).
 
 ### Changed
+- Android without a direct view of the game's memory (Turnip drivers, and phones with less than 10 GB of RAM): models
+  that haven't changed stay on the graphics chip instead of being copied again for every draw, which takes load off the
+  processor (#371).
+- Touch controls: Opacity below 60% now really fades the controls, so the game shows through at the lowest values
+  (peiikai/LASRecomp#1197). From 60% up they look as before.
 - After PLAY, a short notice at the top of the screen says how to open the menu ("Press F1 or Home to open menu").
   It replaces the popup on the first PLAY, and opening the menu hides it.
 - Start screen: the ReTri title is bigger, and shrinks to fit narrow windows.
@@ -56,11 +63,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   v26.3.0-R6") instead of its library file's name, and the advanced FPS overlay shows it too (from LAS Recomp).
 
 ### Fixed
+- Linux and Android with software write tracking (AMD on Linux, Mali, and now Turnip): a change to a model could be
+  missed, or a file read cut short, when it fell in the same instant as the renderer's check for changes (#371).
+- Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
+  cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
+- Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
+  graphics chip halfway through (#371).
+- A better frame rate wherever a rift is in view: every such frame waited for the graphics chip halfway through. Most
+  noticeable on phones and handhelds (#371).
+- Android: the purple rifts no longer show a doubled outline, with the dark inside shifted against it, while the view
+  moves (#384).
+- Android: objects such as crates no longer turn black for a moment the first time they show (#136).
+- Language mods: a short line of Arabic dialogue that trails off, such as "But...", or has only numbers starts at the
+  right of its box. As the first text in a box it started at the left.
+- Language mods: in Arabic, the answers to a question, the quest list and the battle challenges start at the right,
+  every one of them. Before, the short ones started at the left and the longer ones at the right. The effects of food and
+  accessories all stay beside their icon, and upgrades to the left of their price.
+- Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
+  such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores
+  (#362). Opening the map is quicker for the same reason.
+- The FPS setting at 30 now also holds in cutscenes and in some loads. The game asks for 60 there itself, so scenes
+  ran at up to 60 (#372). The title screen and some black loading screens still do.
+- With FPS at 30 the game no longer runs slightly slower than its sound, which put cutscenes behind it by about half
+  a second after 20 seconds.
+- Copying a save file that holds six saves copies all of them. One of the six came out empty in the copy, and the
+  game froze when that one was loaded. The original file was never changed.
+- When a save can't be written (a full disk, a folder that can't be written to), none of it lands and the last save
+  stays whole. Before, some of its files could still be replaced.
+- Button prompts show the letters printed on Nintendo's SNES controller, not Xbox ones: its A and B, and X and Y, were
+  the wrong way round in the prompts. The buttons themselves were right.
 - Android and Linux: some models no longer draw with wrong colours or stray triangles on graphics drivers that
   allow only 16 vertex input bindings, such as MaliSX2 on Mali phones.
 - Android, iPhone, iPad and Linux: Korean text no longer shows boxes or question marks when no Switch font was
   imported, in the game and in the menus. ReTri now ships a Korean font for them. On Android the menus in
   Chinese also no longer show question marks.
+- Android 17: ReTri skips the phone's Chinese, Japanese and Korean font, which is a kind it can't read, and uses its
+  own fonts, so the app starts there with the new menu fonts above.
 - Windows: no more short dropouts in the game's sound. Tiny gaps of silence, about 35 a second, made it sound
   rough on some PCs.
 - Audio Output set to 5.1 no longer makes the game much quieter on stereo speakers and headphones: a device with
@@ -69,10 +107,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   place with many new textures loads, such as at some statues (#274).
 - Dark bands no longer cross the picture in some lit rooms when the game draws at a low resolution, such as in a
   very small window.
-- Less stutter the first time some places and effects show: 509 more shader variants are prepared on the start
+- Less stutter the first time some places and effects show: 666 more shader variants are prepared on the start
   screen.
 - Android, iPhone and iPad: in Swordfighter Form the on-screen Y, X and A buttons show the sword, bow and bombs the
   HUD shows, instead of the wrong icons (#278).
+- Android, iPhone and iPad: the on-screen Y and X buttons no longer keep Link's bow and bombs once you play as Zelda, or
+  after leaving Swordfighter Form. They are empty when nothing is on them, and on the title screen and the file list
+  they no longer show the icons from the game you just left (#367).
+- The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
+  right away. No button was highlighted and they did nothing until a direction was pressed.
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
   hung the GPU less often. The first launch rebuilds some shaders once.
 - macOS and Linux: Audio > Output 5.1 now plays in 5.1. The menu sounds opened the audio device in stereo first,
@@ -96,6 +139,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Recomp, peiikai/LASRecomp#1093 and peiikai/LASRecomp#1094).
 - Windows: ReTri no longer closes by itself when a folder it reads holds a file or folder with a very long name in
   Japanese, Chinese or Korean (about 87 characters or more), such as the folder picked for the game files.
+- Menus: "Delete game files" now opens its question with the controller's or keyboard's cursor on Cancel, and Back
+  closes the question first. The cursor was lost before, so the next press did nothing.
+- Start screen: on the System page, Up and Down move through the rows with a controller or keyboard, and deleting
+  the game files there no longer closes ReTri.
 
 ## [0.2.2] - 2026-12-11
 

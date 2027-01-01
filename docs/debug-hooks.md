@@ -238,7 +238,7 @@ All of these write to the log (`eowrecomp.log` in the data folder, or next to `e
 |---|---|---|
 | `LARECOMP_FPS_INTERVAL` | seconds | How often the fps line is logged (default 2). |
 | `LARECOMP_LOG_HITCH_MS` | ms | Log every gap between presents longer than this. |
-| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). |
+| `LARECOMP_SLOW_FRAME_MS` | ms | Log a `[slow]` line for frames slower than this, with what the renderer did (default 50, 0 off). `LARECOMP_SLOW_FRAME_ALL=1` logs those during loads too. |
 | `LARECOMP_HANG_DUMP` | seconds | Write a `[hang]` dump when the game or renderer is stuck this long (default 30, 0 off). |
 | `LARECOMP_LOG_FILES` | 1 | Log each game file read. |
 | `LARECOMP_LOG_INTERVAL` | 1 | Log each change of the game's present interval (its 60 / 30 fps mode). |
@@ -345,6 +345,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_GMEM_LAZY` | 0 / 1 | Import the heap to the GPU in chunks on demand. Default on where one import can't hold it. |
 | `LARECOMP_VK_NO_HOST_IMPORT` | 1 | Act as if the driver can't import host memory (tests the copy path on any GPU). |
 | `LARECOMP_VK_HOST_IMPORT` | 1 | Android: import the guest heap even on a phone with under 10 GB of RAM (by default those use the copy path, issue #693). |
+| `LARECOMP_ASTC_THREADS` | n | Worker threads that decode ASTC textures on GPUs without ASTC (default half the logical cores, 8 at most). 0 decodes on the render thread, as before issue #362. |
 | `LARECOMP_VK_CPU_BC` | 1 | Decode BC textures on the CPU even where the driver lists them (tests the path used on drivers without BC4, BC5 or BC7, issue #693). |
 | `LARECOMP_VK_PRETRANSFORM` | 0 | Android: hand the system landscape window images to turn, instead of drawing them in the panel's own orientation (pre-rotation, the default). |
 | `LARECOMP_VK_RECORDER` | 0 / 1 | Record Vulkan commands on a separate thread. Default on, except on Mali. |

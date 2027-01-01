@@ -375,6 +375,9 @@ bool movie_opening_playing(void) {
     return r;
 }
 
+// When EoW's title movie last read a packet (seconds, av_gettime_relative's; 0: not since the app started)
+double movie_title_at(void) { return g_title_fill_at; }
+
 // EoW's title (its movie, Press Any Button) is up: the movie read a packet in the last half second
 bool movie_title_playing(void) {
     double t = g_title_fill_at;

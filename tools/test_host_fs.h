@@ -35,11 +35,19 @@ static ssize_t test_write(int fd, const void *p, size_t n, off_t off) {
     if (result > 0) written += (size_t)result;
     return result;
 }
+static const char *rename_fail;  // renames onto this path fail (Windows: replace_file doesn't use rename)
+static int rename_fail_all;      // (not only a working copy's: putting the last save back fails too)
+static int test_rename(const char *from, const char *to) {
+    if (rename_fail && !strcmp(to, rename_fail) && (rename_fail_all || strstr(from, ".pending"))) { errno = EACCES; return -1; }
+    return rename(from, to);
+}
 #define fsync test_sync
+#define rename test_rename
 #define pwrite test_write
 #include "../runtime/services/fs.c"
 #undef pwrite
 #undef fsync
+#undef rename
 const char *g_romfs_dir;
 int rt_romfs_files;
 uint64_t rt_romfs_bytes;
@@ -65,6 +73,9 @@ static int notices;  // save-failed warnings shown (fs.c tells the player once p
 void menu_save_failed(const char *folder) { notices++; }
 #if defined(__linux__) || defined(_WIN32)
 void plat_os_write(uint64_t addr, uint64_t size) { (void)addr; (void)size; }  // (fs.c's file reads: no soft write tracking or lazy commit here)
+#ifdef __linux__  // (elsewhere platform.h defines it as pread)
+ssize_t plat_pread(int fd, void *buf, size_t n, off_t off) { return pread(fd, buf, n, off); }
+#endif
 #endif
 #include "../runtime/game_addresses.h"
 static uint8_t live_save[0x6000];

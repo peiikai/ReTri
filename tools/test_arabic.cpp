@@ -102,6 +102,8 @@ static void check_passthrough() {
     box.text = text;
     box.disp = &buf;
     box.text_len = sizeof text / sizeof *text - 1;
+    box.flags2 = 1;
+    strcpy(box.name, "T_Message_USEU_00");
     unsigned char layout[sizeof glyphs];
     memcpy(layout, glyphs, sizeof glyphs);
     Cpu c = {};
@@ -287,6 +289,147 @@ int main() {
     draw(name, 2, kNoLimit);
     assert(attrs[0].x == 1 && attrs[1].x == 0);
     draw(wrap, 6, 5);
+
+    // The first line in a new dialogue box starts at the right, whatever it ends with. Labels, text the game centres and
+    // left-to-right text stay.
+    auto first = [&](const char *pane, std::vector<u16> text) {
+        strcpy(box.name, pane);
+        buf.count = 0;
+        draw(text.data(), text.size(), kNoLimit);
+        return attrs[0].x;
+    };
+    box.width = 10;
+    for (std::vector<u16> end : {std::vector<u16>{'.', '.', '.'}, {0x2026}, {'.', '.', '.', 0xbb}, {'.', '.', '.', '"'},
+                                 {'.', '.', '.', ')'}, {0x266a}, {0x60c}, {'-'}, {0x628}}) {
+        std::vector<u16> line = {0x628, 0x628};
+        line.insert(line.end(), end.begin(), end.end());
+        float left = line.size() - 1;
+        assert(first("T_Message_USEU_00", line) == 9 && attrs[1].x == 8);
+        assert(first("T_Save_00", line) == left);
+        box.flags2 = 0;
+        assert(first("T_Message_00", line) == left);
+        box.flags2 = 1;
+    }
+    assert(first("T_Message_USEU_00", {'.', '.', '.'}) == 9 && attrs[2].x == 7);  // silence has no direction of its own
+    assert(first("T_Message_USEU_00", {'.', '.', '!'}) == 9 && attrs[2].x == 7);
+    assert(first("T_Save_00", {'.', '.', '.'}) == 0);
+    // Nor have digits: "1، 2, 12:30!" is read from the right, each number and time as it is
+    std::vector<u16> count = {'1', 0x60c, ' ', '2', ',', ' ', '1', '2', ':', '3', '0', '!'};
+    assert(first("T_Message_USEU_00", count) == 9 && attrs[1].x == 8 && attrs[3].x == 6 && attrs[4].x == 5);
+    assert(attrs[6].x == -1 && attrs[7].x == 0 && attrs[8].x == 1 && attrs[10].x == 3 && attrs[11].x == -2);
+    assert(first("T_Save_00", count) == 0 && attrs[11].x == 11);
+    // Icons move, but keep their order
+    assert(first("T_Message_USEU_00", {0xe0e0, 0xe0e1, '.'}) == 7 && attrs[1].x == 8 && attrs[2].x == 9);
+    // A drawing of digits and icons that the game centres stays
+    box.flags2 = 0;
+    assert(first("T_Message_00", {'3', 0xe0e0, ' ', '4', 0xe0e1, '\n', '2', 0xe0e2}) == 0 && attrs[4].x == 4 && attrs[6].x == 1);
+    box.flags2 = 1;
+    for (std::vector<u16> line : {std::vector<u16>{'a', 'b', '.', '.', '.'}, {'.', '.', 'a'}, {'1', '2', ' ', 'a'}, {0xe0e0, 'a'}})
+        assert(first("T_Message_USEU_00", line) == 0 && attrs[line.size() - 1].x == line.size() - 1);
+    // The game renames the box when it replaces the Japanese one
+    assert(first("T_Message_00", {0x628, 0x628, '.', '.', '.'}) == 9);
+    // and a line that is too long is wrapped there, as later ones are
+    box.width = 4;
+    first("T_Save_00", {0x628, 0x628, ' ', 0x628, '.', '.', '.'});
+    assert(passes == 1);
+    assert(first("T_Message_USEU_00", {0x628, 0x628, ' ', 0x628, '.', '.', '.'}) == 3 && passes == 2);
+
+    // The entries of a list start at the same side as each other, whatever they say: "No" and "No way!"
+    struct Tree {
+        TextBox pane[8] = {};
+        int n = 0;
+        TextBox* add(const TextBox* parent, const char* name, float x = 0) {
+            TextBox* p = &pane[n++];
+            strcpy(p->name, name);
+            p->x = x;
+            p->kids = {&p->kids, &p->kids};
+            if (parent) put(p, parent);
+            return p;
+        }
+        static void put(TextBox* p, const TextBox* parent) {
+            ListNode* root = const_cast<ListNode*>(&parent->kids);
+            p->parent = parent;
+            p->link = {root->prev, root};
+            root->prev->next = &p->link;
+            root->prev = &p->link;
+        }
+    };
+    std::vector<u16> no = {0x628, 0x628}, no_way = {0x628, 0x628, '!'}, trails_off = {0x628, 0x628, '.', '.', '.'}, silent = {'.', '.', '.'}, latin = {'a', 'b', '!'};
+    // The text's right edge: each glyph is 1 wide
+    auto right = [&](const char* pane, const std::vector<u16>& text) {
+        float r = first(pane, text);
+        for (size_t i = 1; i < text.size(); i++) if (attrs[i].x > r) r = attrs[i].x;
+        return r + 1;
+    };
+    for (const char* pane : {"T_TextLeft_00", "T_TextCenter_00"}) {
+        // An answer: as far from the right edge of its button as it was from the left. The first button's pane is in its
+        // middle, the second reaches past it (Lueberry's is stretched)
+        for (int stretched : {0, 1}) {
+            Tree t;
+            auto *top = t.add(nullptr, "N_InOut_00"), *error = t.add(top, "N_Error_00"), *button = t.add(error, "W_Base_Inactive_00"), *group = t.add(error, "N_Disable_00");
+            t.add(group, "L_Icon_00");
+            Tree::put(&box, group);
+            box.origin = 1;
+            box.width = 10;
+            box.x = stretched ? -4 : -5;
+            float edge = stretched ? 8 : 10;
+            for (auto& text : {no, no_way, trails_off, silent}) assert(right(pane, text) == edge);
+            assert(first(pane, latin) == 0 && attrs[2].x == 2);
+            button->x = 1;
+            assert(right(pane, no) == edge + 2);
+            button->x = 0;
+            box.origin = 0, box.x += 5;  // the same place, given by the pane's middle or right edge
+            assert(right(pane, no) == edge);
+            box.origin = 2, box.x += 5;
+            assert(right(pane, no) == edge);
+            box.origin = 1, box.x -= 10;
+            // It ends at the middle of an icon in the button's corner
+            auto* icon = t.add(top, "L_ButtonInst_00", 3);
+            for (auto& text : {no, no_way, trails_off, silent}) assert(right(pane, text) == 3 - box.x);
+            icon->x = 9;
+            assert(right(pane, no) == edge);
+            // One as long as the button stays, and so does one the game centres
+            std::vector<u16> full(11, 0x628);
+            full.back() = '!';
+            assert(right(pane, full) == 11);
+            box.flags2 = 0;
+            assert(right(pane, no) == 2);
+            box.flags2 = 1;
+            // The price is at the right of an upgrade's button
+            t.add(group, "L_Cost_00", 5);
+            for (auto& text : {no, no_way, trails_off, silent}) assert(right(pane, text) == text.size());
+        }
+    }
+    // Quests and battle challenges start at the right of their pane. Other lists have the same pane, and labels in it
+    // stay.
+    for (const char* mark : {"N_Select_00", "P_Base_Inactive_00", "N_Check_00"}) {
+        Tree t;
+        auto *error = t.add(nullptr, "N_Error_00"), *frame = t.add(error, "N_Frame_00"), *group = t.add(frame, "N_Disable_01");
+        t.add(error, "W_Base_Inactive_00");
+        t.add(error, mark);
+        Tree::put(&box, group);
+        bool list = strcmp(mark, "N_Check_00");
+        box.width = 10;
+        assert(right("T_TextLeft_00", no) == (list ? 10 : 2));
+        assert(right("T_TextLeft_00", no_way) == 10);
+        assert(right("T_TextLeft_00", latin) == 3);
+        assert(right("T_Num_00", no) == 2);
+    }
+    {
+        // A food effect stays beside its icon, before its time. A description by the same name goes by its words.
+        Tree t;
+        auto *row = t.add(nullptr, "A_Description_00"), *text = t.add(nullptr, "N_Text_00");
+        Tree::put(&box, row);
+        for (auto& effect : {no, no_way}) assert(right("T_Description_00", effect) == effect.size());
+        for (auto& effect : {no, no_way}) assert(right("T_ItemFlavor_00", effect) == effect.size());
+        Tree::put(&box, text);
+        assert(right("T_Description_00", no) == 2 && right("T_Description_00", no_way) == 10);
+        // The description of a smoothie, as short as "New recipe". Its name stays.
+        assert(right("T_FlavorText_00", no) == 10 && right("T_ItemName_00", no) == 2);
+    }
+    box.parent = nullptr;
+    box.width = 5;
+    strcpy(box.name, "T_Save_00");
 
     // A pane with an effect cuts off what lies outside. Slanted glyphs, whose tops lean out by 1 and bottoms by 0.5
     // here, stay inside; the line breaks and any other pane are as before.

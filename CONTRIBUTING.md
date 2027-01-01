@@ -141,6 +141,8 @@ None of these need game files unless they say so. CI runs most of them on every 
   build/test-soft-tracking` (needs 4K pages: Linux, or macOS with `-arch x86_64`).
 - `python3 tools/test_arabic.py`: the Arabic shaping and right-to-left layout hooks, off and on, and the checks on
   Arabic text and its font.
+- `python3 tools/test_menu_rtl.py`: Arabic in the menus (`runtime/ui/i18n_rtl.mm`): joined letters, their order, and
+  lines that fit after the menu fonts are rebuilt.
 - Windows: `python tools/test_windows_processes.py` (helper processes and crash exit codes).
 - Shaders: `tools/test_translate.sh` and `tools/test_vk_pipelines.sh` ([docs/BUILD-windows.md](docs/BUILD-windows.md)).
 - Android drivers below Vulkan 1.3, without a GPU (build lines at their tops, they need the Vulkan headers):

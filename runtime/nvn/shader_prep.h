@@ -105,6 +105,7 @@ typedef struct {
 // path's own code and keep it for the game. Called on one thread, while no game runs; builds may finish later
 // (renderer_prepare_pending). false: not built (the backend can't, or the translation failed).
 bool renderer_prepare_begin(void);
+bool renderer_prepare_uses(const ShaderRec *r);  // (after _begin) false: a variant this GPU's draws never take (SR_NO_PUSH)
 bool renderer_prepare(const ShaderRec *r, const ShaderBlob *vs, const ShaderBlob *fs);
 int renderer_prepare_pending(void);
 void renderer_prepare_end(void);  // all builds done (e.g. keep the pipeline cache)
@@ -113,7 +114,8 @@ void renderer_prepare_end(void);  // all builds done (e.g. keep the pipeline cac
 // romfs (the extracted romfs folder), then the player's own list (shader_seen_*). progress(done, total) is called now
 // and then: total is the number of variants this run prepares (0 while the game files are indexed), done only goes
 // up and reaches total when the last build is done; *cancel (any thread) stops it early (builds already started finish in the background). Logs
-// "[shader] prepared N + M seen before, not found K". Returns false
+// "[shader] prepared N + M seen before, not found K"; records of variants this GPU doesn't use are left out of all of
+// it, the total too, and logged as "[shader] skipped N records: ..." (they stay in the player's own list). Returns false
 // when it couldn't start (no list, no GPU device).
 bool shader_prep_run(const char *romfs, void (*progress)(int done, int total), const volatile int *cancel);
 // (LARECOMP_SHADER_PREP=1, tests) the same at game start, before the game's first frame: runtime/nvn/objects.c

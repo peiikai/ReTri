@@ -12,6 +12,7 @@
 
 #include "nvn.h"
 #include "shader_prep.h"
+#include "../paths.h"
 
 uint64_t shader_code_hash(const uint8_t *code, size_t n) {  // FNV-1a, 64-bit
     uint64_t h = 0xcbf29ce484222325ull;
@@ -487,6 +488,7 @@ bool shader_cache_tag_ok(const char *tag_path, const char *tag) {
 }
 
 bool shader_cache_write(const char *path, const void *data, size_t n) {
+    if (rt_paths_restarting()) return false;
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     mkdir("cache", 0755);
@@ -592,8 +594,9 @@ static bool prep_run_locked(const char *romfs, void (*progress)(int done, int to
         free(keep);
     }
     // The records this run prepares, counted first so the count the start screen shows is real: lines that parse,
-    // the player's own ones not in the shipped list, and only those whose shaders are in the game files
-    int nwork = 0, cap = 0, missing = 0, nshipped = 0;  // (work[0 .. nshipped): the shipped list's)
+    // the player's own ones not in the shipped list, and only those whose shaders are in the game files and whose
+    // variant this GPU uses
+    int nwork = 0, cap = 0, missing = 0, unused = 0, nshipped = 0;  // (work[0 .. nshipped): the shipped list's)
     char **work = NULL;
     for (int own = 0; own < 2; own++)  // the shipped list, then the player's own
     for (char *line = own ? seen : list, *next; line && *line; line = next) {
@@ -604,10 +607,12 @@ static bool prep_run_locked(const char *romfs, void (*progress)(int done, int to
         if (!shader_rec_parse(line, &r)) continue;
         if (own && !getenv("LARECOMP_SHADER_LIST") && shader_seen_shipped(line)) continue;  // (prepared already)
         if (!idx_find(r.vs) || (r.kind == 'G' && !idx_find(r.fs))) { missing++; continue; }
+        if (!renderer_prepare_uses(&r)) { unused++; continue; }
         if (nwork == cap) work = realloc(work, (size_t)(cap = cap ? cap * 2 : 1024) * sizeof *work);
         work[nwork++] = line;
         if (!own) nshipped = nwork;
     }
+    if (unused) LOG("[shader] skipped %d records: this GPU doesn't use push constants\n", unused);
     // done - pending moves both ways a little (builds finish on other threads): the count shown only goes up, and
     // never past the total
     int total = nwork, shown = 0;

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef _WIN32
 #include <io.h>
@@ -70,8 +71,7 @@ static uint64_t base_size(void) {
 
 // n bytes of the base image at off (past its end: zeros)
 static ssize_t base_pread(void *dst_, uint64_t n, uint64_t off) {
-    plat_os_write((uint64_t)(uintptr_t)dst_, n);
-    if (g_base_fd >= 0) return pread(g_base_fd, dst_, n, (off_t)off);
+    if (g_base_fd >= 0) return plat_pread(g_base_fd, dst_, n, (off_t)off);
     uint8_t *dst = dst_;
     memset(dst, 0, n);
     uint64_t end = off + n;
@@ -94,8 +94,7 @@ static ssize_t base_pread(void *dst_, uint64_t n, uint64_t off) {
         uint64_t a = off > f->start ? off : f->start, b = end < f->start + f->size ? end : f->start + f->size;
         if (a >= b) continue;
         int fd = base_file_fd(i);
-        plat_os_write((uint64_t)(uintptr_t)(dst + (a - off)), b - a);
-        if (fd <= 0 || pread(fd, dst + (a - off), b - a, (off_t)(a - f->start)) != (ssize_t)(b - a)) {
+        if (fd <= 0 || plat_pread(fd, dst + (a - off), b - a, (off_t)(a - f->start)) != (ssize_t)(b - a)) {
             pthread_mutex_unlock(&g_base_lock);
             LOG("[fs] can't read %s\n", f->path);
             return -1;
@@ -535,8 +534,7 @@ static ssize_t romfs_read(uint8_t *dst, uint64_t size, uint64_t off) {
                 if (want) {
                     pthread_mutex_lock(&g_ov_lock);
                     int fd = ov_file_fd(i);
-                    plat_os_write((uint64_t)(uintptr_t)(dst + done), want);
-                    r = fd < 0 ? -1 : pread(fd, dst + done, want, (off_t)in);
+                    r = fd < 0 ? -1 : plat_pread(fd, dst + done, want, (off_t)in);
                     if (fd >= 0 && r != (ssize_t)want && !ov[i].warned) {
                         LOG("[fs] ERROR: short read of replacement file %s at %llu (%lld of %llu bytes, %s): zeros "
                             "there\n", ov[i].path, (unsigned long long)in, (long long)r, (unsigned long long)want,
@@ -663,18 +661,43 @@ static Service *open_romfs_storage(void) {
 // file - so a crash or power loss mid-save leaves the last committed save, never a half-written one (the save
 // backups PR #55 was closed in favour of this). Reads see the pending copy, as the Switch's do before a commit. A
 // copy left by a crash is dropped at the next mount (uncommitted, as on the Switch). The SD card mount writes in place.
-// A save that can't be written (save folder not writable, disk full, ...) is dropped whole and the committed save
-// stays as it was, but the game is never told: its SDK aborts on any failed OpenFile / Write / Flush / Commit (the
+// All of a commit lands or none of it: a file that can't be written (save folder not writable, disk full, ...) drops
+// every file of that commit, and what the game did to the folder since the last one (files and folders it made, moved
+// or deleted: done in place, noted in the undo list) is put back. (A crash halfway through the Commit itself can still
+// leave some files new and some old.) The committed save stays as it was, but the game is never told: its SDK aborts on any failed OpenFile / Write / Flush / Commit (the
 // crash dialog), and it has no "could not save" path anyway. The player gets one warning (save_failed) instead.
-#define PENDING_MAX 16
+typedef struct {
+    char path[1100];
+    bool gone;  // (deleted since: nothing to commit)
+} Pending;
+typedef struct {
+    enum { UNDO_CREATED, UNDO_MOVED, UNDO_RMDIR } kind;
+    char path[1100];  // created: this file or folder; removed: this folder; moved: from here
+    char to[1100];    // moved: to here (a deleted file or folder: to the undo folder)
+} Undo;
 typedef struct {
     char root[1024];
     bool journaled;
-    int npending;
-    char pending[PENDING_MAX][1100];
-    bool failed[PENDING_MAX];  // a write to this working copy failed: dropped at the Commit, never published
-    bool live;                 // a journaled mount the game hasn't closed yet (g_mount_lock)
+    int npending, cap_pending;
+    Pending *pending;  // the files opened for writing since the last Commit (copying a file of six saves: 19)
+    int nundo, cap_undo;
+    Undo *undo;        // what was done in the folder since then, in order
+    bool failed;       // something of this commit couldn't be written: the Commit drops all of it
+    unsigned commits;  // (a file still open from before the last Commit isn't part of this one)
+    bool live;         // a journaled mount the game hasn't closed yet (g_mount_lock)
 } HostFs;
+// one more entry at the end of a list (NULL: no memory)
+static void *list_add(void **list, int *n, int *cap, size_t size) {
+    if (*n == *cap) {
+        int more = *cap ? *cap * 2 : 16;
+        void *p = realloc(*list, size * (size_t)more);
+        if (!p) return NULL;
+        *list = p, *cap = more;
+    }
+    void *e = (char *)*list + size * (size_t)(*n)++;
+    memset(e, 0, size);
+    return e;
+}
 // The game mounts the save folder for each save. A new mount drops the working copies a crash left behind - but
 // never while another mount of the same folder is still open: those could be its copies, mid-save.
 static pthread_mutex_t g_mount_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -689,13 +712,14 @@ typedef struct {
     int fd;
     char path[1100];
     HostFs *fs;    // a save file opened for writing (journaled mount), else NULL
-    int slot;      // its working copy in fs->pending (-1: a scratch copy)
+    unsigned commit;  // (fs->commits when it was opened)
     bool scratch;  // staging failed: the writes go to a temporary file outside the save folder, never committed
     bool dropped;  // no scratch copy either: the writes are dropped (fd: the committed file read-only, or -1)
 } HostFile;
 
 // Saving failed: say so loudly in the log, and once per run in a dialog (the game itself still says "Game saved").
 static void save_failed(HostFs *fs, const char *what, const char *path, int error) {
+    fs->failed = true;
     LOG("[save] SAVE FAILED: %s %s (%s) - not saved, the last committed save is kept\n", what, path,
         error ? strerror(error) : "earlier error");
     static bool told;
@@ -720,7 +744,11 @@ static void sync_dir_of(const char *path) {
 // code page the A function takes our paths as they are)
 static int replace_file(const char *from, const char *to) {
 #ifdef _WIN32
-    if (MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
+    for (int t = 0;; t++) {  // (a virus scanner or a backup can hold the file for a moment)
+        if (MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
+        if (t == 10) break;
+        Sleep(20);
+    }
     LOG("[save] replace %s failed (Windows error %lu)\n", to, (unsigned long)GetLastError());
     errno = EIO;
     return -1;
@@ -783,14 +811,14 @@ static int scratch_copy(const char *from) {
 static int pending_of(HostFs *fs, const char *p, bool create, char *out, size_t n) {
     if (!fs->journaled) return -1;
     snprintf(out, n, "%s.pending", p);
-    for (int i = 0; i < fs->npending; i++) if (!strcmp(fs->pending[i], p)) return i;
+    for (int i = 0; i < fs->npending; i++) if (!fs->pending[i].gone && !strcmp(fs->pending[i].path, p)) return i;
     if (!create) return -1;
-    if (fs->npending == PENDING_MAX) { errno = ENOSPC; return -1; }
-    if (strlen(p) >= sizeof fs->pending[0]) { errno = ENAMETOOLONG; return -1; }
+    if (strlen(p) >= sizeof fs->pending->path) { errno = ENAMETOOLONG; return -1; }
     if (!copy_file(p, out)) { int error = errno; unlink(out); errno = error; return -1; }
-    fs->failed[fs->npending] = false;
-    snprintf(fs->pending[fs->npending], sizeof fs->pending[0], "%s", p);
-    return fs->npending++;
+    Pending *e = list_add((void **)&fs->pending, &fs->npending, &fs->cap_pending, sizeof *e);
+    if (!e) { unlink(out); errno = ENOMEM; return -1; }
+    snprintf(e->path, sizeof e->path, "%s", p);
+    return fs->npending - 1;
 }
 
 static bool sync_save_file(const char *path) {
@@ -802,35 +830,176 @@ static bool sync_save_file(const char *path) {
     if (!ok) errno = error;
     return ok;
 }
-static bool commit_slot(const char *path) {
-    char pending[1200];
-    snprintf(pending, sizeof pending, "%s.pending", path);
-    if (!sync_save_file(pending) || replace_file(pending, path)) return false;
-    sync_dir_of(path);
+// ---- the undo list: what the game does to the save folder between two Commits is done at once (its own reads and
+// directory listings see it), and taken back when the Commit can't land
+static int rm_rf(const char *p, bool keep_root);
+static void undo_add(HostFs *fs, int kind, const char *path, const char *to) {
+    if (!fs->journaled) return;
+    Undo *u = strlen(path) < sizeof u->path && strlen(to) < sizeof u->to
+                  ? list_add((void **)&fs->undo, &fs->nundo, &fs->cap_undo, sizeof *u) : NULL;
+    if (!u) { LOG("[save] can't note a change to %s: it stays if this save fails\n", path); return; }
+    u->kind = kind;
+    snprintf(u->path, sizeof u->path, "%s", path);
+    snprintf(u->to, sizeof u->to, "%s", to);
+}
+// a new place for a deleted or replaced file, in a folder beside the save folder (on the same disk, never listed by
+// the game); false: there's none
+static bool undo_place(HostFs *fs, char *out, size_t n) {
+    static _Atomic unsigned count;
+    snprintf(out, n, "%s.undo", fs->root);
+    if (mkdir(out, 0755) && errno != EEXIST) return false;
+    size_t l = strlen(out);
+    struct stat st;
+    do snprintf(out + l, n - l, "/%u", count++); while (!stat(out, &st));  // (one a mount couldn't clear away)
     return true;
 }
-// a save that won't be committed: its working copy goes (the committed file stays as it is)
-static void drop_slot(const char *path) {
-    char pending[1200];
-    snprintf(pending, sizeof pending, "%s.pending", path);
-    unlink(pending);
+static bool in_tree(const char *path, const char *top) {
+    size_t l = strlen(top);
+    while (l && top[l - 1] == '/') l--;
+    return !strncmp(path, top, l) && (!path[l] || path[l] == '/');
 }
-// Commit always succeeds for the game (see save_failed). A save that failed is dropped whole.
+// p was deleted: the working copies of what it held go too, or the Commit would bring the files back
+static void pending_gone(HostFs *fs, const char *p) {
+    for (int i = 0; i < fs->npending; i++) {
+        if (fs->pending[i].gone || !in_tree(fs->pending[i].path, p)) continue;
+        char work[1200];
+        snprintf(work, sizeof work, "%s.pending", fs->pending[i].path);
+        unlink(work);  // (a file of a deleted folder: it went with it)
+        fs->pending[i].gone = true;
+    }
+}
+// delete a file or a folder with all it holds (errno set on failure): moved to the undo folder until the Commit
+static int remove_tree(HostFs *fs, const char *p) {
+    char to[1100];
+    if (fs->journaled) pending_gone(fs, p);
+    if (fs->journaled && undo_place(fs, to, sizeof to)) {
+        if (!rename(p, to)) { undo_add(fs, UNDO_MOVED, p, to); return 0; }
+        if (errno == ENOENT) return -1;
+    }
+    return rm_rf(p, false);  // (can't be moved away: deleted for good)
+}
+static void remove_contents(HostFs *fs, const char *p) {
+    DIR *d = opendir(p);
+    if (!d) return;
+    int n = 0, cap = 0;
+    char (*names)[256] = NULL, *name;  // (the names first: deleting while reading a folder can skip some)
+    struct dirent *e;
+    while ((e = readdir(d)))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
+            (name = list_add((void **)&names, &n, &cap, sizeof *names)))
+            snprintf(name, sizeof *names, "%s", e->d_name);
+    closedir(d);
+    for (int i = 0; i < n; i++) {
+        char c[2400];
+        snprintf(c, sizeof c, "%s/%s", p, names[i]);
+        remove_tree(fs, c);
+    }
+    free(names);
+}
+// p was renamed to p2: the working copies follow (a folder's went with it)
+static void pending_moved(HostFs *fs, const char *p, const char *p2) {
+    for (int i = 0; i < fs->npending; i++) {
+        char *path = fs->pending[i].path, from[1200], to[2400], moved[2300];
+        if (fs->pending[i].gone || !in_tree(path, p)) continue;
+        size_t l = strlen(p);
+        while (l && p[l - 1] == '/') l--;
+        snprintf(moved, sizeof moved, "%s%s", p2, path + l);
+        if (!path[l]) {
+            snprintf(from, sizeof from, "%s.pending", path);
+            snprintf(to, sizeof to, "%s.pending", moved);
+            if (replace_file(from, to)) save_failed(fs, "could not move", path, errno);
+        }
+        if (strlen(moved) >= sizeof fs->pending[i].path) save_failed(fs, "could not move", path, ENAMETOOLONG);
+        else snprintf(path, sizeof fs->pending[i].path, "%s", moved);
+    }
+}
+
+static bool created_since(HostFs *fs, const char *path) {
+    for (int i = 0; i < fs->nundo; i++)
+        if (fs->undo[i].kind == UNDO_CREATED && !strcmp(fs->undo[i].path, path)) return true;
+    return false;
+}
+// the working copies over the files; false when one can't be (the caller takes the others back)
+static bool commit_files(HostFs *fs) {
+    char work[1200];
+    int n = 0;
+    for (int i = 0; i < fs->npending; i++) {  // (every working copy on the disk first)
+        if (fs->pending[i].gone) continue;
+        n++;
+        snprintf(work, sizeof work, "%s.pending", fs->pending[i].path);
+        if (!sync_save_file(work)) { save_failed(fs, "could not commit", fs->pending[i].path, errno); return false; }
+    }
+    for (int i = 0; i < fs->npending; i++) {
+        const char *path = fs->pending[i].path;
+        if (fs->pending[i].gone) continue;
+        snprintf(work, sizeof work, "%s.pending", path);
+        // (the file as it was, for when a later one fails: not for a new file, nor when it's the only one)
+        char old[1100];
+        bool keep = n > 1 && !created_since(fs, path);
+        if (keep && !(undo_place(fs, old, sizeof old) && copy_file(path, old))) {
+            save_failed(fs, "could not keep the last save of", path, errno);
+            unlink(old);
+            return false;
+        }
+        if (replace_file(work, path)) {
+            save_failed(fs, "could not commit", path, errno);
+            if (keep) unlink(old);
+            return false;
+        }
+        if (keep) undo_add(fs, UNDO_MOVED, path, old);
+        sync_dir_of(path);
+    }
+    return true;
+}
+// a commit that can't land: its working copies go, and the save folder is as it was after the last one. An old file
+// that can't be put back is kept in <save folder>.kept
+static void roll_back(HostFs *fs) {
+    for (int i = 0; i < fs->npending; i++) {
+        char work[1200];
+        snprintf(work, sizeof work, "%s.pending", fs->pending[i].path);
+        if (!fs->pending[i].gone) unlink(work);
+    }
+    for (int i = fs->nundo - 1; i >= 0; i--) {
+        const Undo *u = &fs->undo[i];
+        if (u->kind == UNDO_MOVED) sync_save_file(u->to);  // (a file: on the disk before it goes back; no-op for a folder)
+        int bad = u->kind == UNDO_MOVED ? replace_file(u->to, u->path)
+                : u->kind == UNDO_RMDIR ? mkdir(u->path, 0755) : rmdir(u->path) && unlink(u->path);
+        if (!bad) { sync_dir_of(u->path); continue; }
+        LOG("[save] could not put %s back (%s)\n", u->path, strerror(errno));
+        if (u->kind != UNDO_MOVED) continue;
+        static _Atomic unsigned count;
+        char kept[1100];
+        snprintf(kept, sizeof kept, "%s.kept", fs->root);
+        mkdir(kept, 0755);
+        size_t l = strlen(kept);
+        snprintf(kept + l, sizeof kept - l, "/%lld-%u", (long long)time(NULL), count++);
+        if (!rename(u->to, kept)) LOG("[save] the last save of %s is in %s\n", u->path, kept);
+    }
+}
+// nothing to take back any more: what was deleted or replaced goes for good
+static void undo_clear(HostFs *fs) {
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s.undo", fs->root);
+    for (int i = 0; i < fs->nundo; i++)
+        if (fs->undo[i].kind == UNDO_MOVED && in_tree(fs->undo[i].to, dir)) rm_rf(fs->undo[i].to, false);
+    if (fs->journaled) rmdir(dir);  // (only when empty: another mount's may be in it)
+    fs->nundo = 0;
+}
+// Commit always succeeds for the game (see save_failed)
 static void commit(HostFs *fs) {
     extern void pace_hitch(const char *why);  // nvn/pace.c
     if (fs->npending) pace_hitch("a save commit");
-    for (int i = 0; i < fs->npending; i++) {
-        const char *path = fs->pending[i];
-        if (fs->failed[i]) {
-            drop_slot(path);
-            save_failed(fs, "dropped the failed save", path, 0);
-        } else if (!commit_slot(path)) {
-            int error = errno;
-            drop_slot(path);
-            save_failed(fs, "could not commit", path, error);
-        } else LOG("[save] committed %s\n", path);
+    if (!fs->failed && commit_files(fs)) {
+        for (int i = 0; i < fs->npending; i++)
+            if (!fs->pending[i].gone) LOG("[save] committed %s\n", fs->pending[i].path);
+    } else {
+        roll_back(fs);
+        LOG("[save] SAVE FAILED: nothing of this save was committed (%d files)\n", fs->npending);
     }
+    undo_clear(fs);
     fs->npending = 0;
+    fs->failed = false;
+    fs->commits++;
 }
 typedef struct { DIR *d; char path[1024]; int mode; } HostDir;
 
@@ -839,7 +1008,13 @@ static void fs_unmount(Service *s) {
     HostFs *fs = s->state;
     pthread_mutex_lock(&g_mount_lock);
     for (int i = 0; fs && i < LIVE_MOUNTS_MAX; i++) if (g_live_mounts[i] == fs) g_live_mounts[i] = NULL;
-    if (fs) fs->live = false;
+    if (fs) {
+        undo_clear(fs);  // (closed without a Commit: what it deleted stays deleted)
+        free(fs->pending), free(fs->undo);
+        fs->pending = NULL, fs->undo = NULL;
+        fs->npending = fs->cap_pending = fs->cap_undo = 0;
+        fs->live = false;
+    }
     pthread_mutex_unlock(&g_mount_lock);
 }
 
@@ -872,10 +1047,11 @@ static uint32_t errno_result(void) {
     return MAKE_RESULT(2, 4000);
 }
 
-// a save file's write / flush / resize failed: that save is dropped at the Commit (the game is told it worked)
+// a save file's write / flush / resize failed: the whole save is dropped at the Commit (the game is told it worked)
 static void file_failed(HostFile *f, const char *what, int error) {
-    if (f->slot >= 0) f->fs->failed[f->slot] = true;
+    bool failed = f->fs->failed;
     save_failed(f->fs, what, f->path, error);
+    if (f->commit != f->fs->commits) f->fs->failed = failed;  // (opened before the last Commit: not this one's)
 }
 
 static void file(Service *s, IpcReq *req, IpcResp *resp) {
@@ -887,8 +1063,7 @@ static void file(Service *s, IpcReq *req, IpcResp *resp) {
         if (!b || off < 0 || size < 0) { resp->result = MAKE_RESULT(2, 6001); break; }
         if ((uint64_t)size > b->size) size = (int64_t)b->size;
         if (f->dropped && f->fd < 0) { OUT(int64_t, 0) = 0; resp_size(resp, 8); break; }  // (nothing open: empty)
-        plat_os_write(b->addr, (uint64_t)size);
-        ssize_t n = pread(f->fd, (void *)(uintptr_t)b->addr, (size_t)size, off);
+        ssize_t n = plat_pread(f->fd, (void *)(uintptr_t)b->addr, (size_t)size, off);
         if (n < 0) resp->result = errno_result();
         if (n > 0 && !f->scratch && strstr(f->path, "savedata")) {
             LOG("[save] read %s off %lld size %lld -> guest %llx\n", f->path, (long long)off, (long long)size, (unsigned long long)b->addr);
@@ -1006,8 +1181,7 @@ static int rm_rf(const char *p, bool keep_root) {
     return keep_root ? 0 : rmdir(p);
 }
 
-static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
-    HostFs *fs = s->state;
+static void filesystem_op(HostFs *fs, IpcReq *req, IpcResp *resp) {
     char p[2048], p2[2048];
     host_path(fs, in_path(req, 0), p, sizeof p);
     switch (req->cmd) {
@@ -1016,15 +1190,29 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
         if (fd < 0) { resp->result = errno_result(); break; }
         if (ftruncate(fd, IN(int64_t, 8))) resp->result = errno_result();
         close(fd);
+        undo_add(fs, UNDO_CREATED, p, "");
         break;
     }
-    case 1: if (unlink(p)) resp->result = errno_result(); break;
-    case 2: if (mkdir(p, 0755)) resp->result = errno_result(); break;
-    case 3: if (rmdir(p)) resp->result = errno_result(); break;
-    case 4: if (rm_rf(p, false)) resp->result = errno_result(); break;
+    case 1: {  // (DeleteFile: not for a folder)
+        struct stat st;
+        bool folder = !stat(p, &st) && S_ISDIR(st.st_mode);
+        if (folder ? unlink(p) : remove_tree(fs, p)) resp->result = errno_result();
+        break;
+    }
+    case 2:
+        if (mkdir(p, 0755)) resp->result = errno_result();
+        else undo_add(fs, UNDO_CREATED, p, "");
+        break;
+    case 3:
+        if (rmdir(p)) resp->result = errno_result();
+        else undo_add(fs, UNDO_RMDIR, p, "");
+        break;
+    case 4: if (remove_tree(fs, p)) resp->result = errno_result(); break;
     case 5: case 6:
         host_path(fs, in_path(req, 1), p2, sizeof p2);
-        if (rename(p, p2)) resp->result = errno_result();
+        if (rename(p, p2)) { resp->result = errno_result(); break; }
+        undo_add(fs, UNDO_MOVED, p, p2);
+        if (fs->journaled) pending_moved(fs, p, p2);
         break;
     case 7: {  // GetEntryType
         struct stat sb;
@@ -1060,7 +1248,7 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
         HostFile *f = calloc(1, sizeof *f);
         f->fd = fd;
         snprintf(f->path, sizeof f->path, "%s%s", p, dropped ? " (writes dropped)" : scratch ? " (scratch copy)" : "");
-        if (save) { f->fs = fs; f->slot = scratch ? -1 : slot; f->scratch = scratch; f->dropped = dropped; }
+        if (save) { f->fs = fs; f->commit = fs->commits; f->scratch = scratch; f->dropped = dropped; }
         Service *fsvc = service_new("IFile", file, f);
         fsvc->on_close = file_close;
         ipc_return_object(resp, fsvc);
@@ -1080,10 +1268,37 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
     }
     case 10: commit(fs); break;  // Commit (always succeeds for the game: see save_failed)
     case 11: case 12: OUT(int64_t, 0) = 0x40000000; resp_size(resp, 8); break;
-    case 13: rm_rf(p, true); break;
+    case 13: remove_contents(fs, p); break;
     case 14: memset(resp->data, 0, 0x20); resp_size(resp, 0x20); break;
     default: LOG("[fs] IFileSystem cmd %u (ok)\n", req->cmd);
     }
+}
+static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
+    // (one save command at a time: the lists of working copies and of changes to undo move as they grow)
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    HostFs *fs = s->state;
+    if (fs->journaled) pthread_mutex_lock(&lock);
+    filesystem_op(fs, req, resp);
+    if (fs->journaled) pthread_mutex_unlock(&lock);
+}
+
+// the working copies a crash left in the save folder and the folders in it
+static void drop_stale(const char *dir) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char path[2048];
+        struct stat sb;
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        size_t l = strlen(e->d_name);
+        if (!stat(path, &sb) && S_ISDIR(sb.st_mode)) drop_stale(path);
+        else if (l > 8 && !strcmp(e->d_name + l - 8, ".pending")) {
+            LOG("[save] dropping uncommitted %s\n", path);
+            unlink(path);
+        }
+    }
+    if (d) closedir(d);
 }
 
 static Service *open_host_fs(const char *sub) {
@@ -1110,18 +1325,9 @@ static Service *open_host_fs(const char *sub) {
         if (g_live_mounts[i] && !strcmp(g_live_mounts[i]->root, fs->root)) other_live = true;
     if (fs->journaled && other_live) LOG("[save] %s is still mounted: its working copies are left alone\n", fs->root);
     if (fs->journaled && !other_live) {  // (a working copy left by a crash: never committed - dropped, as on the Switch)
-        DIR *d = opendir(fs->root);
-        struct dirent *e;
-        while (d && (e = readdir(d))) {
-            size_t l = strlen(e->d_name);
-            if (l > 8 && !strcmp(e->d_name + l - 8, ".pending")) {
-                char stale[1300];
-                snprintf(stale, sizeof stale, "%s/%s", fs->root, e->d_name);
-                LOG("[save] dropping uncommitted %s\n", stale);
-                unlink(stale);
-            }
-        }
-        if (d) closedir(d);
+        drop_stale(fs->root);
+        snprintf(cmd, sizeof cmd, "%s.undo", fs->root);
+        rm_rf(cmd, false);
     }
     for (int i = 0; fs->journaled && i < LIVE_MOUNTS_MAX; i++)
         if (!g_live_mounts[i]) { g_live_mounts[i] = fs, fs->live = true; break; }

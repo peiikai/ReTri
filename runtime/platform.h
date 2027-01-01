@@ -4,6 +4,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#ifdef __linux__
+#include <sys/types.h>  // (ssize_t, off_t)
+#endif
 
 #ifdef _WIN32
 #include "platform/win_compat.h"
@@ -73,16 +76,20 @@ void plat_os_write(uint64_t addr, uint64_t size);
 // protects nothing until plat_os_write_end
 void plat_os_write_begin(uint64_t addr, uint64_t size);
 void plat_os_write_end(void);
+// pread into guest memory: plat_os_write and the read, which goes on when a query protects a page again meanwhile
+ssize_t plat_pread(int fd, void *buf, size_t n, off_t off);
 #elif defined(_WIN32)
 // Windows: the guest window is committed lazily (first touch, windows.c), and the OS or a kernel driver writing to a
 // page that isn't committed yet fails instead of faulting, so these commit the range first.
 void plat_os_write(uint64_t addr, uint64_t size);
 void plat_os_write_begin(uint64_t addr, uint64_t size);
 static inline void plat_os_write_end(void) {}
+#define plat_pread pread  // (win_compat.h's: it commits the range itself)
 #else
 static inline void plat_os_write(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
 static inline void plat_os_write_begin(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
 static inline void plat_os_write_end(void) {}
+#define plat_pread pread
 #endif
 // CPU data cache maintenance for memory a GPU reads or writes without snooping the CPU's caches (aarch64 Linux, where
 // EL0 may use DC CVAC / DC CIVAC; elsewhere nothing). Clean: what the CPU wrote reaches memory. Clean + invalidate:

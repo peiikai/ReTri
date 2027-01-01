@@ -2,6 +2,7 @@
 // Shape on read, then move the emitted glyphs within each line without changing the string.
 #include <memory>
 #include <mutex>
+#include <string.h>
 #include "arabic.h"
 #include "game_addresses.h"
 extern "C" {
@@ -56,12 +57,23 @@ static_assert(__builtin_offsetof(DispBuf, count) == 0x9C, "DispBuf::count");
 static_assert(__builtin_offsetof(DispBuf, attrs) == 0xA0, "DispBuf::attrs");
 static_assert(__builtin_offsetof(DispBuf, line_height) == 0xBC, "DispBuf::line_height");
 
-struct TextBox {
-    u8 pad0[0x50];
+struct ListNode { ListNode *prev, *next; };
+
+struct TextBox {              // up to the name: any pane (nn::ui2d::Pane)
+    void* vtable;
+    ListNode link;            // 0x08 in the parent's list
+    const TextBox* parent;    // 0x18
+    ListNode kids;            // 0x20 the list's root
+    float x;                  // 0x30 of the pane's origin, in the parent's units
+    u8 pad0[0x50 - 0x34];
     float width, height;      // 0x50 pane size
-    u8 pad0b[0x62 - 0x58];
+    u8 pad0a[0x5B - 0x58];
+    u8 origin;                // 0x5B bits 0-1: the pane's origin is its 0 centre, 1 left edge, 2 right edge
+    u8 pad0b[0x62 - 0x5C];
     u8 pane_flags;            // 0x62 bit 1: the pane has an effect (shadow, mask) and is drawn into a texture first
-    u8 pad1[0xD8 - 0x63];
+    u8 pad1[0xB0 - 0x63];
+    char name[0x19];          // 0xB0 the pane's name in its layout
+    u8 pad1b[0xD8 - 0xC9];
     const u16* text;          // 0xD8
     u8 pad2[0x112 - 0xE0];
     u16 text_len;             // 0x112
@@ -70,9 +82,15 @@ struct TextBox {
     u8 pad3[0x148 - 0x117];
     DispBuf* disp;            // 0x148 string buffer the TextBox prints into
 };
+static_assert(__builtin_offsetof(TextBox, link) == 0x08, "TextBox::link");
+static_assert(__builtin_offsetof(TextBox, parent) == 0x18, "TextBox::parent");
+static_assert(__builtin_offsetof(TextBox, kids) == 0x20, "TextBox::kids");
+static_assert(__builtin_offsetof(TextBox, x) == 0x30, "TextBox::x");
+static_assert(__builtin_offsetof(TextBox, origin) == 0x5B, "TextBox::origin");
 static_assert(__builtin_offsetof(TextBox, width) == 0x50, "TextBox::width");
 static_assert(__builtin_offsetof(TextBox, height) == 0x54, "TextBox::height");
 static_assert(__builtin_offsetof(TextBox, pane_flags) == 0x62, "TextBox::pane_flags");
+static_assert(__builtin_offsetof(TextBox, name) == 0xB0, "TextBox::name");
 static_assert(__builtin_offsetof(TextBox, text) == 0xD8, "TextBox::text");
 static_assert(__builtin_offsetof(TextBox, text_len) == 0x112, "TextBox::text_len");
 static_assert(__builtin_offsetof(TextBox, flags2) == 0x116, "TextBox::flags2");
@@ -213,6 +231,7 @@ static inline bool same_line(float a, float b, float tol) {
     return (d < 0.0f ? -d : d) <= tol;
 }
 
+static bool always_right(const TextBox* tb);
 static bool is_sticky(const TextBox* tb);
 static bool looks_like_prose(const u16* s, u32 len);
 
@@ -312,6 +331,15 @@ static void move_record(DispBuf* b, u32 rec, float dx, bool flip) {
     if (flip) { float t = a.u0; a.u0 = a.u1; a.u1 = t; }
 }
 
+// Only dots, digits, icons and the like: no left-to-right letter, not in an inserted name either.
+static bool no_ltr_letter(const ThreadLog* L) {
+    for (int i = 0; i < L->n; ++i) {
+        u32 c = L->g[i].code;
+        if (bidi_class(c) == rtl::L && !is_icon(c)) return false;
+    }
+    return true;
+}
+
 static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
     L->nlines = 0;
     L->has_rtl = 0;
@@ -326,6 +354,8 @@ static void reorder(ThreadLog* L, DispBuf* buf, const u16* str, s32 len) {
     // sequence would be reversed inside Arabic text.
     if (str) for (int i = 0; i < n; ++i) if (!in_string(L->g[i].at, str, len)) codes[i] = 'A';
     for (int i = 0; i < n; ++i) if (is_rtl_char(codes[i])) { L->has_rtl = 1; break; }
+    // A silent "..." or a "1, 2, 3!" in a dialogue or list goes with the text around it
+    if (L->tb && L->tb->disp == buf && always_right(L->tb) && no_ltr_letter(L)) L->has_rtl = 1;
     if (!L->has_rtl) return;
     // Paragraph direction: first strong character of the string's own glyphs. Button icons don't decide it, whether
     // they are characters of the string or, like inserted names, printed through nested calls from other strings.
@@ -456,7 +486,17 @@ static const TextBox** sticky_slot(const TextBox* tb, const TextBox* v) {
     return nullptr;
 }
 
+// A dialogue box whose text the game starts at the left: T_Message_USEU_00, which it renames to T_Message_00. In a
+// right-to-left language everything in it starts at the right: a first line like "But..." is no prose by itself, just as
+// "Saving..." isn't, which is a label (T_Save_00) and stays. The same for the description of an echo or a smoothie
+// (T_FlavorText_00), which can be as short as "New recipe".
+static bool is_dialogue(const TextBox* tb) {
+    return (tb->flags2 & 3) == 1 &&
+           (!strncmp(tb->name, "T_Message_", 10) || !strncmp(tb->name, "T_FlavorText", 12));
+}
+
 static bool is_sticky(const TextBox* tb) {
+    if (is_dialogue(tb)) return true;
     std::lock_guard<std::mutex> lock(sticky_mutex);
     return sticky_slot(tb, tb);
 }
@@ -515,15 +555,67 @@ static float ink_overflow(const ThreadLog* L, const DispBuf* b, const Line& ln, 
     return room <= 0.0f ? 0.0f : over < room ? over : room;
 }
 
+static bool named(const TextBox* p, const char* name) { return p && !strcmp(p->name, name); }
+
+// The pane of this name directly in p.
+static const TextBox* child(const TextBox* p, const char* name) {
+    if (!p) return nullptr;
+    for (const ListNode* n = p->kids.next; n && n != &p->kids; n = n->next) {
+        const TextBox* k = (const TextBox*)((const u8*)n - __builtin_offsetof(TextBox, link));
+        if (named(k, name)) return k;
+    }
+    return nullptr;
+}
+
+// An entry of a list starts at the same side as the others, "No" as "No way!", so it isn't judged by its words.
+enum class Entry {
+    None,    // no entry of these lists: goes by its words
+    Stays,   // where the game puts it
+    Button,  // right, as far from the button's edge as it was at the left, or up to the icon in its corner
+    Pane,    // right, at the pane's edge
+};
+
+static Entry list_entry(const TextBox* tb, const TextBox** button) {
+    if ((tb->flags2 & 3) != 1) return Entry::None;
+    // A food effect, between its icon and its time: the game lines the three up by where it puts the text itself, so
+    // text at the pane's other edge comes out behind the time.
+    if (named(tb, "T_Description_00") && named(tb->parent, "A_Description_00")) return Entry::Stays;
+    // The effect of an accessory in the list of those she wears, beside its icon too
+    if (named(tb, "T_ItemFlavor_00")) return Entry::Stays;
+    if (!named(tb, "T_TextLeft_00") && !named(tb, "T_TextCenter_00")) return Entry::None;
+    // An answer. The game writes it into both panes, which can reach past the button. The price of an upgrade is at the
+    // button's right, so that one stays.
+    if (named(tb->parent, "N_Disable_00")) {
+        if (child(tb->parent, "L_Cost_00")) return Entry::Stays;
+        *button = child(tb->parent->parent, "W_Base_Inactive_00");
+        return *button ? Entry::Button : Entry::None;
+    }
+    // A quest (the only button with N_Select_00) or a battle challenge (P_Base_Inactive_00): their marks at the right
+    // are outside the pane.
+    const TextBox* p = tb->parent;
+    while (p && !named(p, "N_Error_00")) p = p->parent;
+    return child(p, "N_Select_00") || child(p, "P_Base_Inactive_00") ? Entry::Pane : Entry::None;
+}
+
+// Panes where text starts at the right whatever it says.
+static bool always_right(const TextBox* tb) {
+    const TextBox* button = nullptr;
+    Entry entry = list_entry(tb, &button);
+    return is_dialogue(tb) || entry == Entry::Button || entry == Entry::Pane;
+}
+
 static void textbox_end(Writer* w, const TextBox* tb) {
     ThreadLog* L = &current_layout();
     L->tb = 0;
     if (L->depth != 0 || !L->has_rtl || L->nlines <= 0 || !w->buf) return;
 
-    bool prose = L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb);
+    const TextBox* button = nullptr;
+    Entry entry = list_entry(tb, &button);
+    bool prose = entry == Entry::None && (L->nlines > 1 || looks_like_prose(tb->text, tb->text_len) || is_sticky(tb));
+    bool move = prose || entry == Entry::Button || entry == Entry::Pane;
     // An effect draws the pane from a texture of its own size, which cuts off what lies outside.
     bool cut_off = tb->pane_flags & 2;
-    if (!prose && !cut_off) return;
+    if (!move && !cut_off) return;
     if (prose) make_sticky(tb);
 
     float width = tb->width;
@@ -533,9 +625,21 @@ static void textbox_end(Writer* w, const TextBox* tb) {
     case 2: sum = -width; break;   // right: [-W, 0]
     default: sum = 0.0f; break;    // centre: [-W/2, W/2]
     }
+    float mirror = sum;  // twice the middle of the pane or button
+    if (button) {
+        int origin = tb->origin & 3;
+        float middle = tb->x + (origin == 1 ? 0.5f : origin == 2 ? -0.5f : 0.0f) * width;
+        mirror += 2.0f * (button->x - middle);
+        // The last answer has the icon of the B button at its lower right corner. Letters that go below the line would touch
+        // it, so all answers end at its middle.
+        const TextBox* icon = child(button->parent->parent, "L_ButtonInst_00");
+        float right = 2.0f * button->x - middle + 0.5f * width;
+        if (icon && icon->x < right) mirror -= right - icon->x;
+    }
     for (int li = 0; li < L->nlines; ++li) {
         Line& ln = L->lines[li];
-        float dx = prose ? sum - (ln.left + ln.right) : 0.0f;
+        float dx = move ? mirror - (ln.left + ln.right) : 0.0f;
+        if (!prose && dx < 0.0f) dx = 0.0f;  // (an entry too long for its place: where the game puts it)
         if (cut_off) dx -= ink_overflow(L, w->buf, ln, dx, (sum - width) * 0.5f, (sum + width) * 0.5f);
         for (u32 k = ln.first; k < ln.first + ln.count; ++k)
             move_record(w->buf, L->g[k].rec, dx, false);

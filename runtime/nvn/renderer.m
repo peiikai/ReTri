@@ -7922,6 +7922,9 @@ static void prep_run(void (^job)(void)) {
     });
 }
 
+// (SR_NO_PUSH is Vulkan's: here such a record would build the ordinary variant a second time)
+bool renderer_prepare_uses(const ShaderRec *r) { return !(r->flags & SR_NO_PUSH); }
+
 bool renderer_prepare(const ShaderRec *r, const ShaderBlob *vsb, const ShaderBlob *fsb) {
     if (r->kind == 'C') {
         uint64_t ck = cs_content_key(r->vs, r->local);
