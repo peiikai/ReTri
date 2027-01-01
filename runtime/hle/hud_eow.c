@@ -19,7 +19,7 @@
 // our own, again whenever one is gone), each checked by its parent and children. The game thread (hud_eow_tick, at
 // nvnWindowAcquireTexture, once a frame) moves them: the game's own position plus the move, every frame.
 // nn::ui2d::Pane as in LA (hud_corners.c): parent +0x18, children +0x20 (next +0x28), translate +0x30, flags +0x58
-// (0x10: matrix dirty), alpha +0x5A, name +0xB0.
+// (1: visible, 0x10: matrix dirty), alpha +0x5A, name +0xB0.
 // The draws are widened into the screen's bars by hud_corners.c's render-thread part (hud_corners_set_other).
 #include "../game_addresses.h"
 #include <pthread.h>
@@ -31,6 +31,7 @@
 #include "../hle.h"
 #include "../platform.h"
 #include "../settings.h"
+#include "hud_eow.h"
 
 float widescreen_factor(void);
 void hud_corners_set_other(bool active, float left, float right, float up);  // runtime/hle/hud_corners.c
@@ -60,7 +61,7 @@ static atomic_bool g_scanning, g_scan_stop;
 static pthread_t g_scan_thread;
 static bool g_scan_started;  // (g_scan_thread is to be joined)
 static volatile float g_slot_x[2], g_slot_y[2];  // (where the Y and X buttons' icons are drawn: layout units)
-static volatile bool g_slot_known[2];
+static volatile int g_slot_state[2];  // (HUD_SLOT_..: hud_eow_slot_at)
 static volatile float g_link_xy[3][2];  // (Swordfighter Form's buttons shown: where their icons are drawn)
 static volatile int g_link_n;
 static uint64_t g_next_scan;
@@ -75,19 +76,19 @@ static bool mapped(uint64_t p, uint64_t n) {
 static bool name_is(uint64_t p, const char *n) {
     return mapped(p, 0xC8) && !strncmp((const char *)(uintptr_t)(p + 0xB0), n, 24);
 }
-static bool has_child(uint64_t p, const char *n) {
+static uint64_t child(uint64_t p, const char *n) {
     uint64_t root = p + 0x20, node = LD64(root + 8);
     for (int i = 0; i < 64 && node != root; i++, node = LD64(node + 8)) {
-        if (!mapped(node, 16)) return false;
+        if (!mapped(node, 16)) return 0;
         uint64_t k = node - 8;
-        if (name_is(k, n)) return true;
+        if (name_is(k, n)) return k;
     }
-    return false;
+    return 0;
 }
 static bool is_pane(uint64_t p, int i) {
     if (!p || !name_is(p, kPane[i].name)) return false;
     uint64_t up = LD64(p + 0x18);
-    return mapped(up, 0xC8) && name_is(up, kPane[i].parent) && has_child(p, kPane[i].child);
+    return mapped(up, 0xC8) && name_is(up, kPane[i].parent) && child(p, kPane[i].child);
 }
 
 // One pass over the game's data, a word at a time: a pane's name is 8-aligned (+0xB0 in an 8-aligned object), so each
@@ -143,11 +144,13 @@ static void set_xy(int i, uint64_t p, float x, float y) {
     *(uint8_t *)(uintptr_t)(p + 0x58) |= 0x10;
 }
 
-// Where the HUD's Y (slot 0) or X (1) button's icon is drawn now (layout units): false while its pane isn't known
-bool hud_eow_slot_at(int slot, float *x, float *y) {
-    if (slot < 0 || slot > 1 || !g_slot_known[slot] || !g_pane[slot ? SLOT_X : SLOT_Y]) return false;
+// The HUD's Y (slot 0) or X (1) button now, and where its icon is drawn (layout units). Its pane fades out (alpha 0) in
+// menus, cutscenes and Swordfighter Form; the button in it (L_CopySetItem_00 / L_SetItem_00) is made invisible only
+// while nothing is on the slot (Zelda at the start of the game, Link before her: #367).
+int hud_eow_slot_at(int slot, float *x, float *y) {
+    if (slot < 0 || slot > 1 || !g_pane[slot ? SLOT_X : SLOT_Y]) return HUD_SLOT_UNKNOWN;
     *x = g_slot_x[slot], *y = g_slot_y[slot];
-    return true;
+    return g_slot_state[slot];
 }
 
 // Swordfighter Form's buttons on the HUD now (SetSlotLink): where each one shown draws its icon (layout units), and
@@ -238,7 +241,9 @@ void hud_eow_tick(void) {
         set_xy(i, p, x, y);
         if (i == SLOT_Y || i == SLOT_X) {  // (their buttons: the pane's offset from authored plus the part's place)
             int s = i == SLOT_X;
-            g_slot_x[s] = (s ? 866 : 724) + x - g_ax[i], g_slot_y[s] = (s ? 458 : 442) + y - g_ay[i], g_slot_known[s] = true;
+            g_slot_x[s] = (s ? 866 : 724) + x - g_ax[i], g_slot_y[s] = (s ? 458 : 442) + y - g_ay[i];
+            uint64_t part = child(p, kPane[i].child);
+            g_slot_state[s] = !part ? HUD_SLOT_UNKNOWN : !(LD8(part + 0x58) & 1) ? HUD_SLOT_EMPTY : LD8(p + 0x5A) ? HUD_SLOT_SHOWN : HUD_SLOT_HIDDEN;
         }
         if (i == SLOT_LINK) {  // (its parts: shown ones have an alpha; out of the form all three are 0)
             int n = 0;

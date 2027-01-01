@@ -9,10 +9,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Android: the game no longer closes as it starts on phones and tablets whose Arm Mali driver writes shader build
   details the game didn't ask for, such as the vivo Pad3 Pro (#369).
+- Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
+  cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
+- Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
+  graphics chip halfway through (#371).
+- Android: the purple rifts no longer show a doubled outline, with the dark inside shifted against it, while the view
+  moves (#384).
 - Android: objects such as crates no longer turn black for a moment the first time they show (#136).
 - Windows and Linux: the game no longer freezes for about a seventh of a second each time you come back outdoors,
   such as when leaving a house. The world map picture it loads there is now unpacked on several processor cores
   (#362). Opening the map is quicker for the same reason.
+- The FPS setting at 30 now also holds in cutscenes and in some loads. The game asks for 60 there itself, so scenes
+  ran at up to 60 (#372). The title screen and some black loading screens still do.
+- With FPS at 30 the game no longer runs slightly slower than its sound, which put cutscenes behind it by about half
+  a second after 20 seconds.
 - Copying a save file that holds six saves copies all of them. One of the six came out empty in the copy, and the
   game froze when that one was loaded. The original file was never changed.
 - When a save can't be written (a full disk, a folder that can't be written to), none of it lands and the last save
@@ -24,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone, iPad and Linux: Korean text no longer shows boxes or question marks when no Switch font was
   imported, in the game and in the menus. ReTri now ships a Korean font for them. On Android the menus in
   Chinese also no longer show question marks.
+- Android 17: ReTri skips the phone's Chinese, Japanese and Korean font, which is a kind it can't read, and uses its
+  own fonts, so the app starts there with the new menu fonts above.
 - Windows: no more short dropouts in the game's sound. Tiny gaps of silence, about 35 a second, made it sound
   rough on some PCs.
 - Audio Output set to 5.1 no longer makes the game much quieter on stereo speakers and headphones: a device with
@@ -36,6 +48,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   screen.
 - Android, iPhone and iPad: in Swordfighter Form the on-screen Y, X and A buttons show the sword, bow and bombs the
   HUD shows, instead of the wrong icons (#278).
+- Android, iPhone and iPad: the on-screen Y and X buttons no longer keep Link's bow and bombs once you play as Zelda, or
+  after leaving Swordfighter Form. They are empty when nothing is on them, and on the title screen and the file list
+  they no longer show the icons from the game you just left (#367).
 - The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
   right away. No button was highlighted and they did nothing until a direction was pressed.
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and

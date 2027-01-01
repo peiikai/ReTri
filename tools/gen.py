@@ -629,6 +629,34 @@ def main():
                         f'  /* {a:#x}: movk w{d}, #0x3c88, lsl #16 (1/60 s: a slow frame) */')
             for a in (T['FPS_LIMIT_30_SITE'], T['FPS_LIMIT_60_SITE'], T['FPS_LIMIT_FLAG_SITE']):
                 PATCHES[a] = _eow_fps_limit
+            # (frame pacing, runtime/nvn/pace.c rt_other_want_60) the same controller stays at 60 fps while something in
+            # the game asks it to (a word that counts the requests: event scenes, the title, loads), whatever its frame
+            # times: right after this store (`str w9, [xN, #off]`, the requests it saw) it branches on w8's bit 0, any
+            # request. With the FPS target at 30 that bit is off. Only the register: the game counts in the word itself.
+            def _eow_fps_want_60(gen, a):
+                w, b = struct.unpack_from('<II', gen.nso.image, a - gen.base)
+                assert (w & 0xFFC0001F) == 0xB9000009, hex(w)  # str w9, [xN, #off]
+                assert (b & 0xFFF8001F) == 0x37000008, hex(b)  # tbnz w8, #0, <stay at 60>
+                n, off = (w >> 5) & 31, ((w >> 10) & 0xFFF) * 4
+                return (f'ST32(c->x[{n}] + {off:#x}, (uint32_t)c->x[9]); {{ extern uint32_t rt_other_want_60(uint32_t); '
+                        f'c->x[8] = rt_other_want_60((uint32_t)c->x[8]); }}'
+                        f'  /* {a:#x}: str w9, [x{n}, #{off:#x}] (a scene asks for 60 fps) */')
+            PATCHES[T['FPS_WANT_60_SITE']] = _eow_fps_want_60
+            # (frame pacing, runtime/nvn/pace.c rt_other_frame_step) once a frame the game advances its clock by the time
+            # the last frame took, at most 1/30 s (s0 the time, s3 the limit): at 30 fps every frame sits at that limit and
+            # what a frame is late is lost. The runtime carries the lost part over to the next frame.
+            # The place is found by its code, the same in every release: a build where it isn't there exactly once keeps
+            # its own.
+            step = (0x1E232000, 0x1E20CC60, 0x1E2E1003, 0x1E211841)  # fcmp s0, s3; fcsel s0, s3, s0, gt; fmov s3, #1.0; fdiv s1, s2, s1
+            def _eow_frame_step(gen, a):
+                w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+                assert w == step[1], hex(w)
+                return ('{ extern float rt_other_frame_step(float, float); float t_, m_; memcpy(&t_, &c->v[0], 4); memcpy(&m_, &c->v[3], 4); '
+                        't_ = rt_other_frame_step(t_, m_); c->v[0] = 0; memcpy(&c->v[0], &t_, 4); }'
+                        f'  /* {a:#x}: fcsel s0, s3, s0, gt (the frame\'s time, at most 1/30 s) */')
+            sites = [m.lo + (i + 1) * 4 for i in range(len(m.words) - 3) if m.words[i] == step[0] and m.words[i:i + 4] == step]
+            if len(sites) == 1:
+                PATCHES[sites[0]] = _eow_frame_step
             # (walk speed, runtime/hle/qol.c rt_walk_speed_other) Zelda's move code (1.0.2: main+0x21adf90) loads the
             # top speed of her walk / run from its (acceleration, speed) table by how far the stick is pushed
             # (`ldr s8, [x9]`, x19 her actor); the runtime scales it by the Gameplay tab's walk speed

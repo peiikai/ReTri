@@ -23,6 +23,11 @@ extern "C" {
 #include "../paths.h"
 #include "../rt.h"
 #include "../settings.h"
+
+// ImGui's copy is private to imgui_draw.cpp: this one only checks a font before ImGui is given it
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "../../third_party/imgui/imstb_truetype.h"
 }
 
 namespace {
@@ -283,7 +288,18 @@ FontFile font_file(const char *path) {
     return files[path] = f;
 }
 
-// a script's font: the first file of these that exists (face: its index in a .ttc)
+// whether ImGui's font builder can read this face: ImGui asserts (aborts the app) on one it can't. Android 17's
+// NotoSansCJK-Regular.ttc is a variable CFF2 font, which stb_truetype doesn't read (#270)
+bool usable(FontFile ff, int face) {
+    const unsigned char *d = (const unsigned char *)ff.data;
+    int off = stbtt_GetFontOffsetForIndex(d, face);
+    stbtt_fontinfo info;
+    return off >= 0 && stbtt_InitFont(&info, d, off);
+}
+
+// a script's font: the first file of these that exists and ImGui can read (face: its index in a .ttc), then the font
+// shipped with the app. Android (/system/fonts) has one NotoSansCJK-Regular.ttc, faces in the same order as Linux's:
+// JP 0, KR 1, SC 2, TC 3
 struct FontPick { const char *path; int face; };
 const FontPick k_cyrillic[] = {{"/System/Library/Fonts/Avenir Next.ttc", 2},  // (Demi Bold)
                                {"C:/Windows/Fonts/seguisb.ttf", 0}, {"C:/Windows/Fonts/segoeui.ttf", 0},
@@ -342,7 +358,13 @@ bool pick(const FontPick *list, FontFile *out, int *face) {
             path = res;
         }
         FontFile ff = font_file(path);
-        if (ff.data) return *out = ff, *face = f->face, true;
+        if (!ff.data) continue;
+        if (!usable(ff, f->face)) {
+            static std::unordered_set<std::string> told;
+            if (told.insert(path).second) rt_log("[i18n] can't use font %s (face %d)\n", path, f->face);
+            continue;
+        }
+        return *out = ff, *face = f->face, true;
     }
     return false;
 }

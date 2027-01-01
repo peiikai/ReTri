@@ -661,7 +661,7 @@ static bool cs_since_flush;  // (exec_list, render thread) a compute dispatch wa
 // (the likely cause of the darker interiors on Vulkan, a shop's doorway light missing). A draw or dispatch reading one of these
 // ranges as uniforms first waits for the GPU (gwp_wait), so its copy has the results, as renderer.m's in-place reads.
 // Full: every uniform read waits once. LARECOMP_VK_GW_WAIT=0: off (copied as before).
-#define GWP_N 64
+#define GWP_N 256  // (EoW's Field had up to 96 not done yet on a Retroid Pocket 5: with 64 it filled, and ~14 ms of every frame went to the wait)
 #define GWP_MIN 0x480
 // seq: the submission of the newest dispatch that stored there. Once it is done its results are in guest memory (the
 // slots' readbacks, merged by gmir_writeback; the heap import holds them itself), so the range no longer needs a wait:
@@ -4364,6 +4364,85 @@ static bool rift_rows_on(void) {
     if (on < 0) on = game_other() && !getenv("LARECOMP_RIFT_ROWS_OFF");
     return on;
 }
+// EoW's rift (the dark void over a building), as renderer.m: a top-down map of the rift meshes drawn with the map
+// view's projection (vertex cb4 rows 0-1), and a mask pass reading the map back with rows 33-34 of the scene
+// view's constants (the same projection halved into texture space). The game rewrites both, rotated to its final
+// map view, a few ms after submitting the frame; copied at record time, the two could come from either side of
+// that. So the map and the mask's rows are made from one projection: the map and its lookup agree.
+// That projection is the game's final one from the frame before (read back from the last mask draw's rows once
+// the game has written them), not the first one: the final view fits the rift about 3x tighter, so the map's
+// texels are 3x finer and the rift's edges are clean lines instead of steps (the first view only until a final
+// one is known, and when the rift's map is not drawn for 4 frames). LARECOMP_RIFT_FIRST_ROWS=1: the first rows.
+// Both read cb4 from a CPU copy, never the GPU's copy of a dispatch's results: draw_ waits for those first.
+// The map's depth row (row 2; the mask's row 35) goes with them, as renderer.m (talking next to a rift).
+// Whoever hands a shader these rows takes them from here: cbuf_info's buffer and the push constants (draw_, "the promoted
+// words": Adreno and Mali). The words pushed from guest memory drew the map with one view and looked it up with another:
+// the outline doubled and the dark inside shifted against it while the camera moved (issue #384).
+// NULL: this draw's cb4 is as the game has it. Else the rows that replace its bytes [*off, *off + *len).
+static bool rift_final_view;  // (for the log line: the map is drawn with the final view)
+static const float *rift_cb4_rows(int stage, Range r, uint64_t size, uint32_t *off, uint32_t *len) {
+    static float map_rows[12], final_rows[12];
+    static uint64_t map_frame = ~0ull, final_frame, mask_addr, mask_frame;
+    static int first = -1;
+    if (first < 0) first = getenv("LARECOMP_RIFT_FIRST_ROWS") != NULL;
+    static int wide_off = -1;  // (A/B: as before: no hold, the first view after 4 frames, the map at 1x)
+    if (wide_off < 0) wide_off = getenv("LARECOMP_RIFT_WIDE_OFF") != NULL;
+    extern uint64_t renderer_exec_frame(void);
+    if (rift_rows_on() && stage == 0 && g_cur_fs_hash == RIFT_MAP_FS && r.size >= 32) {
+        uint64_t fr = renderer_exec_frame();
+        if (mask_addr && map_frame != fr) {  // (a new frame: the last mask's rows, final if the game has written them)
+            const float *g = (const float *)(uintptr_t)mask_addr + 33 * 4;
+            bool identity = g[0] == 1 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 1 && g[6] == 0 && g[7] == 0;
+            if (!identity) {
+                float nr[8];
+                for (int i = 0; i < 8; i++) nr[i] = (g[i] - ((i & 3) == 3 ? 0.5f : 0.0f)) * 2.0f;
+                // In a window wider than 16:9 the game's fit flips between two zooms of one view (about 1.14x
+                // apart, the closer one inside the wider) every few frames while nothing moves, and the rifts'
+                // edges jumped with it (flashing at 32:9; at 16:9 it holds still). As renderer.m: such a zoom in
+                // is taken only once the game has asked for it 120 times in a row; the wider view covers all the
+                // closer one does.
+                static int zoom_in_frames;
+                int big = 0;
+                for (int i = 1; i < 8; i++) if (fabsf(final_rows[i]) > fabsf(final_rows[big])) big = i;
+                float z = final_frame && final_rows[big] != 0 ? nr[big] / final_rows[big] : 0;
+                bool same_view = z > 1.001f && z < 1.6f;
+                for (int i = 0; i < 8 && same_view; i++)  // (the same direction: rows proportional, offsets apart)
+                    if ((i & 3) != 3 && fabsf(nr[i] - z * final_rows[i]) > 1e-3f * fabsf(nr[big])) same_view = false;
+                for (int ax = 0; ax < 2 && same_view; ax++) {  // (and all of the closer view inside the wider one)
+                    float lo = (-1 - nr[ax * 4 + 3]) / z + final_rows[ax * 4 + 3], hi = (1 - nr[ax * 4 + 3]) / z + final_rows[ax * 4 + 3];
+                    if (lo < -1.001f || hi > 1.001f) same_view = false;
+                }
+                if (same_view && !first && !wide_off && ++zoom_in_frames < 120) {
+                    final_frame = fr;  // (the held view stays current)
+                } else {
+                    zoom_in_frames = 0;
+                    memcpy(final_rows, nr, sizeof nr);
+                    memcpy(final_rows + 8, g + 8, 16);
+                    final_frame = fr;
+                }
+            }
+            mask_addr = 0;
+            mask_frame = fr;
+        }
+        // (the final view also while the game leaves the mask's rows unwritten for a few frames with the rift still
+        // drawn - every ~50 frames for ~5 standing next to one: the first view, 3x coarser, showed for those
+        // frames, a flash of big steps along the edges)
+        rift_final_view = !first && final_frame && (fr - final_frame <= 4 || (!wide_off && mask_frame == fr && fr - final_frame <= 60));
+        if (map_frame != fr) memcpy(map_rows, rift_final_view ? final_rows : (const float *)(uintptr_t)r.addr, r.size >= 48 ? 48 : 32);
+        map_frame = fr;
+        *off = 0, *len = size >= 48 ? 48 : 32;
+        return map_rows;
+    }
+    if (rift_rows_on() && stage == 1 && g_cur_fs_hash == RIFT_MASK_FS && size >= 36 * 16 && map_frame == renderer_exec_frame()) {
+        static float mask_rows[12];
+        mask_addr = r.addr;
+        for (int i = 0; i < 8; i++) mask_rows[i] = map_rows[i] * 0.5f + ((i & 3) == 3 ? 0.5f : 0.0f);
+        memcpy(mask_rows + 8, map_rows + 8, 16);
+        *off = 33 * 16, *len = 48;
+        return mask_rows;
+    }
+    return NULL;
+}
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     static const uint8_t zeros[0x10000];
     if (k == 0) {
@@ -4429,80 +4508,14 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
     // at every draw, as before)
     static int scan_once = -1;
     if (scan_once < 0) scan_once = getenv("LARECOMP_VK_NO_SCAN_ONCE") == NULL;
-    {   // EoW's rift (the dark void over a building), as renderer.m: a top-down map of the rift meshes drawn with the map
-        // view's projection (vertex cb4 rows 0-1), and a mask pass reading the map back with rows 33-34 of the scene
-        // view's constants (the same projection halved into texture space). The game rewrites both, rotated to its final
-        // map view, a few ms after submitting the frame; copied at record time, the two could come from either side of
-        // that. So the map and the mask's rows are made from one projection: the map and its lookup agree.
-        // That projection is the game's final one from the frame before (read back from the last mask draw's rows once
-        // the game has written them), not the first one: the final view fits the rift about 3x tighter, so the map's
-        // texels are 3x finer and the rift's edges are clean lines instead of steps (the first view only until a final
-        // one is known, and when the rift's map is not drawn for 4 frames). LARECOMP_RIFT_FIRST_ROWS=1: the first rows.
-        // Both read cb4 from a CPU copy, never the GPU's copy of a dispatch's results: draw_ waits for those first.
-        // The map's depth row (row 2; the mask's row 35) goes with them, as renderer.m (talking next to a rift).
-        static float map_rows[12], final_rows[12];
-        static uint64_t map_frame = ~0ull, final_frame, mask_addr, mask_frame;
-        static int first = -1;
-        if (first < 0) first = getenv("LARECOMP_RIFT_FIRST_ROWS") != NULL;
-        static int wide_off = -1;  // (A/B: as before: no hold, the first view after 4 frames, the map at 1x)
-        if (wide_off < 0) wide_off = getenv("LARECOMP_RIFT_WIDE_OFF") != NULL;
-        static uint8_t buf[0x10000];
-        extern uint64_t renderer_exec_frame(void);
-        if (rift_rows_on() && stage == 0 && k == 4 && g_cur_fs_hash == RIFT_MAP_FS && r.size >= 32) {
-            uint64_t fr = renderer_exec_frame();
-            if (mask_addr && map_frame != fr) {  // (a new frame: the last mask's rows, final if the game has written them)
-                const float *g = (const float *)(uintptr_t)mask_addr + 33 * 4;
-                bool identity = g[0] == 1 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 1 && g[6] == 0 && g[7] == 0;
-                if (!identity) {
-                    float nr[8];
-                    for (int i = 0; i < 8; i++) nr[i] = (g[i] - ((i & 3) == 3 ? 0.5f : 0.0f)) * 2.0f;
-                    // In a window wider than 16:9 the game's fit flips between two zooms of one view (about 1.14x
-                    // apart, the closer one inside the wider) every few frames while nothing moves, and the rifts'
-                    // edges jumped with it (flashing at 32:9; at 16:9 it holds still). As renderer.m: such a zoom in
-                    // is taken only once the game has asked for it 120 times in a row; the wider view covers all the
-                    // closer one does.
-                    static int zoom_in_frames;
-                    int big = 0;
-                    for (int i = 1; i < 8; i++) if (fabsf(final_rows[i]) > fabsf(final_rows[big])) big = i;
-                    float z = final_frame && final_rows[big] != 0 ? nr[big] / final_rows[big] : 0;
-                    bool same_view = z > 1.001f && z < 1.6f;
-                    for (int i = 0; i < 8 && same_view; i++)  // (the same direction: rows proportional, offsets apart)
-                        if ((i & 3) != 3 && fabsf(nr[i] - z * final_rows[i]) > 1e-3f * fabsf(nr[big])) same_view = false;
-                    for (int ax = 0; ax < 2 && same_view; ax++) {  // (and all of the closer view inside the wider one)
-                        float lo = (-1 - nr[ax * 4 + 3]) / z + final_rows[ax * 4 + 3], hi = (1 - nr[ax * 4 + 3]) / z + final_rows[ax * 4 + 3];
-                        if (lo < -1.001f || hi > 1.001f) same_view = false;
-                    }
-                    if (same_view && !first && !wide_off && ++zoom_in_frames < 120) {
-                        final_frame = fr;  // (the held view stays current)
-                    } else {
-                        zoom_in_frames = 0;
-                        memcpy(final_rows, nr, sizeof nr);
-                        memcpy(final_rows + 8, g + 8, 16);
-                        final_frame = fr;
-                    }
-                }
-                mask_addr = 0;
-                mask_frame = fr;
-            }
-            // (the final view also while the game leaves the mask's rows unwritten for a few frames with the rift still
-            // drawn - every ~50 frames for ~5 standing next to one: the first view, 3x coarser, showed for those
-            // frames, a flash of big steps along the edges)
-            bool use_final = !first && final_frame && (fr - final_frame <= 4 || (!wide_off && mask_frame == fr && fr - final_frame <= 60));
-            if (map_frame != fr) memcpy(map_rows, use_final ? final_rows : (const float *)(uintptr_t)r.addr, r.size >= 48 ? 48 : 32);
-            map_frame = fr;
-            { static int n; if (gw_log(&n)) LOG("[gw] frame %llu fs %016llx: rift map cb4 %llx+%llu (%s rows, pending dispatches %d, copies %d)\n", GW_AT(), (unsigned long long)r.addr, (unsigned long long)size, use_final ? "final" : "first", ngwp, ngwc); }
+    if (k == 4 && stage < 2) {  // (EoW's rift: its map's and mask's rows from one view, in a CPU copy)
+        uint32_t off, len;
+        const float *rows = rift_cb4_rows(stage, r, size, &off, &len);
+        if (rows) {
+            static uint8_t buf[0x10000];
+            { static int n; if (gw_log(&n)) LOG("[gw] frame %llu fs %016llx: rift %s cb4 %llx+%llu (%s rows, pending dispatches %d, copies %d)\n", GW_AT(), stage ? "mask" : "map", (unsigned long long)r.addr, (unsigned long long)size, rift_final_view ? "final" : "first", ngwp, ngwc); }
             memcpy(buf, (const void *)(uintptr_t)r.addr, size);  // (a CPU copy, not a GPU copy)
-            memcpy(buf, map_rows, size >= 48 ? 48 : 32);
-            return ubo_span(vk_transient_copy(buf, size, 256), size);
-        }
-        if (rift_rows_on() && stage == 1 && k == 4 && g_cur_fs_hash == RIFT_MASK_FS && size >= 36 * 16 &&
-            map_frame == renderer_exec_frame()) {
-            mask_addr = r.addr;
-            memcpy(buf, (const void *)(uintptr_t)r.addr, size);
-            float *row = (float *)buf + 33 * 4;
-            { static int n; if (gw_log(&n)) LOG("[gw] frame %llu fs %016llx: rift mask cb4 %llx+%llu rows 33-35 from the map (pending dispatches %d, copies %d)\n", GW_AT(), (unsigned long long)r.addr, (unsigned long long)size, ngwp, ngwc); }
-            for (int i = 0; i < 8; i++) row[i] = map_rows[i] * 0.5f + ((i & 3) == 3 ? 0.5f : 0.0f);
-            memcpy(row + 8, map_rows + 8, 16);
+            memcpy(buf + off, rows, len);
             return ubo_span(vk_transient_copy(buf, size, 256), size);
         }
     }
@@ -8569,10 +8582,13 @@ pipeline:;
     for (int sg = 0; sg < 2; sg++) {  // (LARECOMP_VK_PUSH_CB) the promoted words, from the bound ranges as the draw sees them now
         const ShaderInfo *si = sg ? pr->fi : pr->vi;
         if (!si->npush) continue;
-        uint32_t pw[64];
+        uint32_t pw[64], roff = 0, rlen = 0;
+        Range c4 = st.ubuf[sg][4 - 3];  // (EoW's rift: its cb4 rows are ours, as in cbuf_info)
+        const float *rift = c4.addr ? rift_cb4_rows(sg, c4, c4.size ? c4.size : 0x10000, &roff, &rlen) : NULL;
         for (int i = 0; i < si->npush; i++) {
             Range r = st.ubuf[sg][si->push_cb[i] - 3];
             uint32_t o = si->push_off[i];
+            if (rift && si->push_cb[i] == 4 && o >= roff && o + 4 <= roff + rlen) { memcpy(&pw[i], (const uint8_t *)rift + (o - roff), 4); continue; }
             pw[i] = r.addr && o + 4 <= (r.size ? r.size : 0x10000) ? *(const uint32_t *)(uintptr_t)(r.addr + o) : 0;  // (as cbuf_info)
         }
         rec_CmdPushConstants(cb, pr->layout, sg ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, si->push_base,

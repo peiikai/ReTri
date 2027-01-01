@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "../hle.h"
+#include "../hle/hud_eow.h"
 #include "../input_bind.h"
 #include "../paths.h"
 #include "../platform.h"
@@ -390,22 +391,29 @@ static int eow_icon_near(float x, float y, float r, uint64_t now, int *n) {
 }
 
 // The icon on the HUD's Y (slot 0), X (1) or A (2) button. Where the HUD's buttons are known (runtime/hle/hud_eow.c),
-// the icon drawn there; else, for Y, the one icon the HUD draws in play. When none is (a cutscene) or the slot can't be
-// told (the echo list, the menus: many at once), the last one stays. NULL until one is seen.
+// the icon drawn there, none with nothing on the button; else, for Y, the one icon the HUD draws in play. While the
+// button is hidden (a cutscene, a menu) or can't be told (many icons at once), or the HUD is gone (each room
+// loads a new one), the last one stays, until the game is back on its title. NULL until one is seen.
 // Swordfighter Form has its own buttons (#278): the sword on Y, the bow on X, bombs on A, each shown once Link has it
 // and placed by how many there are. Each is told by the letter on it, drawn 42 units up and left of its icon (as on
-// the other layouts' buttons). Out of the form A has none.
+// the other layouts' buttons). Out of the form A has none. A menu opened in the form hides its buttons and doesn't show
+// the others: the form's icons stay until Y and X are back, or are known to be empty (the prologue's Link, #367).
 const char *texpatch_eow_slot_icon(int slot) {
-    extern bool hud_eow_slot_at(int slot, float *x, float *y);
-    extern int hud_eow_link_parts(float xy[3][2]);
+    extern double movie_title_at(void);  // runtime/hle/movie.c
     static int last[3] = {-1, -1, -1};
     static bool link;  // (Swordfighter Form's buttons were up)
+    static double title;  // (when the title's movie last played, as of the last call)
     if (!g_icon_seen || slot < 0 || slot > 2) return NULL;
+    double t = movie_title_at();
+    // (back on the title: nothing from the file played before, also when the buttons only come up at the file list)
+    if (t != title) title = t, link = false, last[0] = last[1] = last[2] = -1;
     uint64_t now = plat_now_ns();
-    float xy[3][2], sx, sy;
-    int one = -1, n = 0, np = hud_eow_link_parts(xy);
-    if ((np > 0) != link) link = np > 0, last[0] = last[1] = last[2] = -1;  // (the other layout's icons)
-    if (link) {
+    float xy[3][2], sx = 0, sy = 0;
+    int one = -1, n = 0, np = hud_eow_link_parts(xy), y_at = hud_eow_slot_at(0, &sx, &sy);
+    int at = slot == 0 ? y_at : hud_eow_slot_at(slot, &sx, &sy);  // (A: unknown)
+    if (np > 0 ? !link : link && y_at != HUD_SLOT_HIDDEN)
+        link = np > 0, last[0] = last[1] = last[2] = -1;  // (the other layout's icons)
+    if (np > 0) {
         for (int k = 0; k < np && one < 0; k++)
             for (int j = 0; j < 8; j++)
                 if (now - g_letter_at[slot][j].at < 150000000ull && fabsf(g_letter_at[slot][j].x + 42 - xy[k][0]) < 20 &&
@@ -414,8 +422,10 @@ const char *texpatch_eow_slot_icon(int slot) {
                     break;
                 }
         if (one == -1) return NULL;  // (no button with this letter: Link hasn't that item)
-    } else if (slot < 2 && hud_eow_slot_at(slot, &sx, &sy)) one = eow_icon_near(sx, sy, 60, now, &n);
-    else if (slot == 0)
+    } else if (link) {  // (a menu in the form)
+    } else if (at == HUD_SLOT_EMPTY) last[slot] = -1;
+    else if (at == HUD_SLOT_SHOWN) one = eow_icon_near(sx, sy, 25, now, &n);  // (the form's nearest are 33 and 36 away)
+    else if (at == HUD_SLOT_UNKNOWN && slot == 0)
         for (int i = 0; i < g_nicons && n < 2; i++)
             if (now - g_icon_seen[i] < 150000000ull) one = i, n++;
     if (n == 1) last[slot] = one;
