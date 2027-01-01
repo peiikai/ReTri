@@ -57,6 +57,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   no longer keeps a processor core busy looking for the map in rooms that have none (#395).
 - The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
   right away. No button was highlighted and they did nothing until a direction was pressed.
+- Windows PCs with a Snapdragon chip: most of the picture could be black, as it was in LAS Recomp. Two kinds of data for
+  the graphics chip used the same place, and one overwrote the other. Found and fixed by FerdinandoConte
+  (peiikai/LASRecomp#1225).
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
   hung the GPU less often. The first launch rebuilds some shaders once.
 - macOS and Linux: Audio > Output 5.1 now plays in 5.1. The menu sounds opened the audio device in stereo first,
