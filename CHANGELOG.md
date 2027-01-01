@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Windows: pressing Cancel while an update downloads could crash ReTri. Cancel now also works in the moment before the
+  download starts.
 - Return to Launcher and Reset no longer hang now and then when used while a place loads.
 - Android: the game no longer closes as it starts on phones and tablets whose Arm Mali driver writes shader build
   details the game didn't ask for, such as the vivo Pad3 Pro (#369).
