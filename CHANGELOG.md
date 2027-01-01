@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Return to Launcher and Reset no longer hang now and then when used while a place loads.
 - Android: the game no longer closes as it starts on phones and tablets whose Arm Mali driver writes shader build
   details the game didn't ask for, such as the vivo Pad3 Pro (#369).
 - Android: a better frame rate and less work for the processor. The game could start without one of the fast processor

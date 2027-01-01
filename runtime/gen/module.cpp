@@ -550,6 +550,18 @@ std::vector<std::string> Gen::emit_function(uint64_t entry, uint64_t end, const 
             }
         }
     }
+    // A branch back at a that only waits for another thread: a few instructions in a row that read a value with LDAR, to
+    // be read again until it changes. Nothing in such a loop is a reboot's safe point (runtime/kernel.c), and the thread
+    // it waits for may have been stopped already, so the way back becomes one.
+    auto spins = [&](uint64_t a, uint64_t t) {
+        if (t < entry || t >= a || a - t > 16) return false;
+        bool ldar = false;
+        for (uint64_t x = t; x < a; x += 4) {
+            if (m.lift(x).kind != Kind::op) return false;
+            ldar |= (m.word(x) & 0x3ffffc00) == 0x08dffc00;
+        }
+        return ldar;
+    };
     Kind last = Kind::op;
     bool have_last = false;
     for (uint64_t a = entry; a < end; a += 4) {
@@ -606,7 +618,9 @@ std::vector<std::string> Gen::emit_function(uint64_t entry, uint64_t end, const 
         } else if (k == Kind::b) {
             out.push_back("    " + jump(ins.target));
         } else if (k == Kind::bcond) {
-            out.push_back("    if (" + ins.cond + ") { " + jump(ins.target) + " }");
+            out.push_back("    if (" + ins.cond + ") { " +
+                          (spins(a, ins.target) ? "extern void rt_unwind_point(void); rt_unwind_point(); " : "") +
+                          jump(ins.target) + " }");
         } else if (k == Kind::bl) {
             uint64_t t = ins.target;
             if (m.in_text(t)) {
