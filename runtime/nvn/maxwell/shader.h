@@ -151,6 +151,7 @@ extern bool maxwell_glsl_structured;  // (the backend's default for this GPU: LA
 // RTX 50 driver (621.40) lost the device with an invalid instruction pointer in the Gerudo boss's spinning attack.
 extern bool maxwell_glsl_bra_if;
 extern bool maxwell_glsl_push;  // (the backend's default: c1 inlined + push constants; LARECOMP_VK_INLINE_C1 / _PUSH_CB override)
+extern bool maxwell_glsl_push_cb;  // (the push constants part of that default: false on Qualcomm's own driver)
 bool maxwell_push_on(void);     // (constant buffer words are promoted to push constants: that default, or LARECOMP_VK_PUSH_CB; asked once the backend has set it)
 // (GLSL) fmin / fmax / saturate as the GPU's own min / max / clamp instead of the helpers that test for NaN: for GPUs
 // whose min / max return the operand that isn't NaN and whose clamp to [0, 1] saturates NaN to 0 (Adreno, as D3D
