@@ -334,7 +334,7 @@ The per-GPU default switches are explained, with the GPUs they were tested on, i
 | `LARECOMP_VK_STRUCTURE` | 0 / 1 | Structured shaders (no jump loop). Default on for Mali and Adreno. |
 | `LARECOMP_VK_BRA_IF` | 0 / 1 | Predicated forward skips as an `if` instead of a jump-loop pc assignment. Default on for NVIDIA (RTX 50 device-lost workaround). |
 | `LARECOMP_VK_STATIC_STACKS` | 0 / 1 | Static branch stacks in shaders. Default follows `LARECOMP_VK_STRUCTURE`'s GPU default. |
-| `LARECOMP_VK_PUSH_CB` | 0 / 1 | Hot constant buffer words as push constants. Default on for Mali and Adreno. |
+| `LARECOMP_VK_PUSH_CB` | 0 / 1 | Hot constant buffer words as push constants. Default on for Mali and Adreno, but off on Qualcomm's own driver. |
 | `LARECOMP_VK_INLINE_C1` | 0 / 1 | Inline constant buffer 1 into shaders. Default on for Mali and Adreno. |
 | `LARECOMP_VK_SPLIT_BARRIER` | 0 / 1 | Split pass barriers. Default on for Mali. |
 | `LARECOMP_VK_ZERO_BINDING` | 16 | Put unbound vertex attributes' constant stream in binding 16 on any driver. By default a driver that allows only 16 vertex input bindings (`maxVertexInputBindings`, MaliSX2 0.7.0) gets it in the highest binding each draw leaves free. |

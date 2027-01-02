@@ -1559,10 +1559,13 @@ void vk_exec_init(void) {
     // constant buffers from memory every time. Turnip loads them into its constant file in a per-draw preamble, which
     // push constants shorten (the field's main lit pass on an Adreno 643: 7.52 -> 6.66 ms, preamble 386 -> 304
     // instructions). LARECOMP_VK_INLINE_C1 / LARECOMP_VK_PUSH_CB =1 / =0 override.
+    // The push constants, not on Qualcomm's own driver, as in LAS Recomp (peiikai/LASRecomp#779, Adreno X2-90 on Windows:
+    // most of the picture black with them; they were never measured on that driver). c1 inlined stays on there.
     maxwell_glsl_push = g_vk.props.vendorID == 0x13B5 || g_vk.props.vendorID == 0x5143;  // (Arm, Qualcomm)
+    maxwell_glsl_push_cb = g_vk.driver_id != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
     const char *pe = getenv("LARECOMP_VK_PUSH_CB");
     LOG("[vk] constant-buffer push constants %s (%s)\n", maxwell_push_on() ? "on" : "off",
-        pe ? "LARECOMP_VK_PUSH_CB" : "default for this GPU");
+        pe ? "LARECOMP_VK_PUSH_CB" : maxwell_glsl_push_cb ? "default for this GPU" : "Qualcomm's driver");
     {   // fragment quad xor shuffles through derivatives (shader.h maxwell_glsl_quad_deriv) where the driver has no subgroup
         // operations in fragment shaders: Turnip on Adreno 6xx lists compute only, and the shaders' subgroupShuffleXor
         // hung the GPU in Marin and Tarin's house (the lit pass behind the depth prepass; Retroid Pocket 5, Adreno 650).
@@ -2290,11 +2293,17 @@ static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, V
     // (lazy chunks, vertex / fragment: the storage buffers' chunks as push constants, shader.h GMEM_DIRECT_MAX)
     VkPushConstantRange gd = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 * GMEM_DIRECT_MAX};
     bool direct = gm && gc_lazy && s1 == VK_SHADER_STAGE_FRAGMENT_BIT;
-    // (LARECOMP_VK_PUSH_CB: the shaders' promoted constant buffer words, ShaderInfo.npush: vertex from 0, fragment after)
+    // (LARECOMP_VK_PUSH_CB: the shaders' promoted constant buffer words, ShaderInfo.npush: vertex from 0, fragment after;
+    // lazy chunks: both after gd, in its range - a stage may be in one range only, and gd is for both)
     VkPushConstantRange pcr[2];
     uint32_t npcr = 0;
-    if (!direct && p->vi && p->vi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_VERTEX_BIT, 0, p->vi->npush * 4u};
-    if (!direct && p->fi && p->fi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_FRAGMENT_BIT, p->fi->push_base, p->fi->npush * 4u};
+    if (gc_lazy && s1 == VK_SHADER_STAGE_FRAGMENT_BIT) {
+        if (p->vi && p->vi->npush) gd.size = p->vi->push_base + p->vi->npush * 4u, direct = true;
+        if (p->fi && p->fi->npush) gd.size = p->fi->push_base + p->fi->npush * 4u, direct = true;
+    } else {
+        if (p->vi && p->vi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_VERTEX_BIT, 0, p->vi->npush * 4u};
+        if (p->fi && p->fi->npush) pcr[npcr++] = (VkPushConstantRange){VK_SHADER_STAGE_FRAGMENT_BIT, p->fi->push_base, p->fi->npush * 4u};
+    }
     VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = (uint32_t)nsets,
                                      .pSetLayouts = p->set_layout, .pushConstantRangeCount = direct ? 1 : npcr,
                                      .pPushConstantRanges = direct ? &gd : npcr ? pcr : NULL};
@@ -2316,8 +2325,11 @@ void slow_note_build(const char *what, uint64_t ns);  // (slowframe.h: the slow-
 void slow_note_cache_hit(void);                       // and the pipelines the driver's cache had)
 ShaderInfo *slow_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key);
 #define maxwell_translate slow_translate  // (the translations below: counted and timed for the slow-frame log)
-#define SLOW_FEEDBACK(info) VkPipelineCreationFeedback fb_ = {0}; VkPipelineCreationFeedbackCreateInfo fbi_ = \
-    {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = (info).pNext, .pPipelineCreationFeedback = &fb_}; \
+// (One entry per stage, though nothing reads them: Arm's driver r44p1 writes them even when the count is 0, through the
+// null pointer that goes with it, and the game crashed at its first pipelines: peiikai/ReTri#369.)
+#define SLOW_FEEDBACK(info, nstages) VkPipelineCreationFeedback fb_ = {0}, fbs_[2] = {{0}}; VkPipelineCreationFeedbackCreateInfo fbi_ = \
+    {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = (info).pNext, .pPipelineCreationFeedback = &fb_, \
+     .pipelineStageCreationFeedbackCount = (nstages), .pPipelineStageCreationFeedbacks = fbs_}; \
     if (g_vk.pipe_feedback) (info).pNext = &fbi_  // (without it no cache hit is counted)
 #define SLOW_FEEDBACK_HIT() do { if (fb_.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) slow_note_cache_hit(); } while (0)
 
@@ -2410,12 +2422,15 @@ static bool translate_program_now(Prog *p) {
     // (LARECOMP_VK_PUSH_CB: the vertex shader's words first; vertex and fragment together within the device's limit,
     // which Vulkan only guarantees at 128 bytes, and at most 64 words)
     uint32_t pc_words = g_vk.props.limits.maxPushConstantsSize / 4;
-    maxwell_push_base = 0, maxwell_push_cap = pc_words < 64 ? pc_words : 64;
+    // (lazy chunks: after the first bytes, which are gmem_chunk_bind's in every program where either stage uses global
+    // memory. Words placed there read the chunks' addresses instead: most of the picture black, peiikai/LASRecomp#779)
+    const uint32_t push_start = maxwell_gmem_lazy ? 16 * GMEM_DIRECT_MAX : 0;
+    maxwell_push_base = push_start, maxwell_push_cap = pc_words < 64 ? pc_words : 64;
     p->vi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey);
     if (p->vi->msl) {
         p->fkey.vs_out_mask = p->vi->out_mask;
         maxwell_const_data = (const uint8_t *)(uintptr_t)(p->code[1] + p->cmax[1]), maxwell_const_size = p->cmax[1] != 0x10000 ? p->csize[1] : 0;
-        maxwell_push_base = p->vi->npush * 4u;  // (the fragment shader's words after them)
+        maxwell_push_base = push_start + p->vi->npush * 4u;  // (the fragment shader's words after them)
         p->fi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey);
         if (p->fi->msl) rift_mask_taps(p->fi, (const uint8_t *)(uintptr_t)p->code[1], p->cmax[1]);
     }
@@ -3102,7 +3117,7 @@ static void build_pipeline(void *arg) {
     uint64_t t0 = SDL_GetTicksNS();
     int bs = build_begin("pipeline vs/fs", k->prog->code[0] ? k->prog->code[0] : k->prog->prep_vh,
                          k->prog->code[1] ? k->prog->code[1] : k->prog->prep_fh);
-    SLOW_FEEDBACK(c.pi);
+    SLOW_FEEDBACK(c.pi, c.pi.stageCount);
     extern bool g_shader_stats;
     extern __thread char g_stats_label[128];
     if (g_shader_stats) {  // (LARECOMP_VK_SHADER_STATS: the shaders by code address and the fs hash the GPU profile shows)
@@ -7109,7 +7124,7 @@ static void build_compute(void *arg) {
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
                                                 .pSpecializationInfo = &spec},
                                       .layout = cp->p.layout};
-    SLOW_FEEDBACK(ci);
+    SLOW_FEEDBACK(ci, 1);
     extern bool g_shader_stats;
     extern __thread char g_stats_label[128];
     if (g_shader_stats) snprintf(g_stats_label, sizeof g_stats_label, "cs %llx", (unsigned long long)cp->code);
@@ -8913,8 +8928,9 @@ pipeline:;
             if (rift && si->push_cb[i] == 4 && o >= roff && o + 4 <= roff + rlen) { memcpy(&pw[i], (const uint8_t *)rift + (o - roff), 4); continue; }
             pw[i] = r.addr && o + 4 <= (r.size ? r.size : 0x10000) ? *(const uint32_t *)(uintptr_t)(r.addr + o) : 0;  // (as cbuf_info)
         }
-        rec_CmdPushConstants(cb, pr->layout, sg ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, si->push_base,
-                             si->npush * 4u, pw);
+        // (lazy chunks: one range for both stages, make_layout)
+        rec_CmdPushConstants(cb, pr->layout, (gc_lazy || !sg ? VK_SHADER_STAGE_VERTEX_BIT : 0) | (gc_lazy || sg ? VK_SHADER_STAGE_FRAGMENT_BIT : 0),
+                             si->push_base, si->npush * 4u, pw);
     }
     st.ubuf[0][0] = hud_ubuf;
     if (gc_shift && (pr->vi->uses_gmem || pr->fi->uses_gmem))

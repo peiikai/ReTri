@@ -71,6 +71,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the phone's own driver ran instead (from LAS Recomp, by mamcjr).
 - Linux and Android with software write tracking (AMD on Linux, Mali, and now Turnip): a change to a model could be
   missed, or a file read cut short, when it fell in the same instant as the renderer's check for changes (#371).
+- Windows: pressing Cancel while an update downloads could crash ReTri. Cancel now also works in the moment before the
+  download starts.
+- Return to Launcher and Reset no longer hang now and then when used while a place loads.
+- Android: the game no longer closes as it starts on phones and tablets whose Arm Mali driver writes shader build
+  details the game didn't ask for, such as the vivo Pad3 Pro (#369).
 - Android: a better frame rate and less work for the processor. The game could start without one of the fast processor
   cores and never get it back, and the app kept another core busy while it waited for touches and buttons.
 - Android: a better frame rate in places with a lot to draw, such as Hyrule Field, where every frame waited for the
@@ -79,6 +84,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   noticeable on phones and handhelds (#371).
 - Android: the purple rifts no longer show a doubled outline, with the dark inside shifted against it, while the view
   moves (#384).
+- Android and Windows devices with a Snapdragon chip that run Qualcomm's own graphics driver: a shader shortcut that was
+  never tested on that driver is now off, as in LAS Recomp, where it came with a mostly black picture. The first start
+  on those devices prepares all shaders again. Nothing changes with a Turnip driver.
 - Android: objects such as crates no longer turn black for a moment the first time they show (#136).
 - Language mods: a short line of Arabic dialogue that trails off, such as "But...", or has only numbers starts at the
   right of its box. As the first text in a box it started at the left.
@@ -120,8 +128,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android, iPhone and iPad: the on-screen Y and X buttons no longer keep Link's bow and bombs once you play as Zelda, or
   after leaving Swordfighter Form. They are empty when nothing is on them, and on the title screen and the file list
   they no longer show the icons from the game you just left (#367).
+- Android, iPhone and iPad: with the on-screen controls up, the game's own Y and X buttons and the map no longer show in
+  their usual places for a few seconds after a door or a loading screen, on top of the on-screen buttons. The app also
+  no longer keeps a processor core busy looking for the map in rooms that have none (#395).
 - The Quit question in the ReTri Menu opens with Cancel highlighted, so Enter or the controller's confirm button works
   right away. No button was highlighted and they did nothing until a direction was pressed.
+- Windows PCs with a Snapdragon chip: most of the picture could be black, as it was in LAS Recomp. Two kinds of data for
+  the graphics chip used the same place, and one overwrote the other. Found and fixed by FerdinandoConte
+  (peiikai/LASRecomp#1225).
 - Windows (AMD): depth-only draws skip the fragment shader on AMD's driver, which in LAS Recomp ran smoother and
   hung the GPU less often. The first launch rebuilds some shaders once.
 - macOS and Linux: Audio > Output 5.1 now plays in 5.1. The menu sounds opened the audio device in stereo first,

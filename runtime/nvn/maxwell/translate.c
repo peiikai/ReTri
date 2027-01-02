@@ -32,6 +32,7 @@ bool maxwell_glsl_bra_if;  // predicated forward skips as an `if` by default (ex
 bool maxwell_glsl_fast_minmax;  // the GPU's min / max / clamp for fmin / fmax / saturate (exec.c: Android)
 bool maxwell_glsl_image_stores;  // compute SUST.B as storage image stores (exec.c: shaderStorageImageWriteWithoutFormat)
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
+bool maxwell_glsl_push_cb = true;  // the push constants part of it (exec.c: not on Qualcomm's own driver)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
 bool maxwell_glsl_late_depth;  // fragment shaders that discard write gl_FragDepth (exec.c: Turnip on Adreno 7xx and later)
@@ -2517,12 +2518,12 @@ static bool glsl_early_tests(const Ctx *c) {
 // game's own) move into push constants: fast uniform registers instead of a uniform buffer load each (Mesa's PanVK
 // keeps no uniform buffer words in fast uniforms; ARM's driver promotes them itself). A read's weight is how often it
 // may run: x8 per enclosing loop, x1/2 per enclosing if / else (predicated instructions included). The vertex shader
-// takes up to 16 words from push offset 0, the fragment shader the rest of the 64 (PanVK's 256 bytes) after it: the
-// caller sets maxwell_push_base / maxwell_push_cap around each translation.
+// takes up to 16 words from push offset 0 (lazy chunks: after GDirect's 64 bytes), the fragment shader the rest of the
+// 64 (PanVK's 256 bytes) after it: the caller sets maxwell_push_base / maxwell_push_cap around each translation.
 uint32_t maxwell_push_base, maxwell_push_cap = 64;
 bool maxwell_push_on(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_VK_PUSH_CB"); on = e ? atoi(e) != 0 : maxwell_glsl_push; }
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_PUSH_CB"); on = e ? atoi(e) != 0 : maxwell_glsl_push && maxwell_glsl_push_cb; }
     return on;
 }
 static void push_promote(Ctx *c, Str *body) {
@@ -2591,7 +2592,7 @@ static void push_promote(Ctx *c, Str *body) {
     free(body->buf);
     *body = o;
     c->info->npush = (uint8_t)n;
-    c->info->push_base = c->stage == STAGE_VERTEX ? 0 : (uint16_t)maxwell_push_base;
+    c->info->push_base = (uint16_t)maxwell_push_base;
     for (int i = 0; i < n; i++) c->info->push_cb[i] = words[i].cb, c->info->push_off[i] = words[i].off;
 }
 

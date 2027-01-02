@@ -17,7 +17,7 @@ timings in Tested on were measured in Link's Awakening. Re-check a default on Eo
 |---|---|---|---|---|
 | Structured shaders (static branch stacks, no jump loop) | Mali, Adreno, NVIDIA, Intel, AMD | PanVK (RK3588), Turnip; RTX 5070 Ti driver 621.40/621.47 (PC-loop `Common.ptcl` particle vertex shaders lost the device with an invalid instruction pointer; all 7,899 branchy EoW shaders structure cleanly); Intel UHD Graphics (i3-1215U), Windows driver 101.7088: 20-45 ms GPU time per frame at half resolution with the jump loop (#210); Radeon Vega (Ryzen 7 5700U), RADV: 25-30 -> 30-40 fps; RX 9070 XT, RADV: GPU time per frame 1.49 -> 1.42 ms; RX 9070 XT, AMD's Windows driver: renders right (#137, #149) | #562, #210, #137 | `LARECOMP_VK_STRUCTURE` and `LARECOMP_VK_STATIC_STACKS` (both `=0` for the old jump loop: each follows this default) |
 | Predicated forward skips as an `if` instead of a jump-loop pc assignment | NVIDIA | RTX 5070 Ti, driver 621.40 (32.0.16.2140): the Gerudo boss's spinning attack lost the device with an invalid instruction pointer | | `LARECOMP_VK_BRA_IF` |
-| c1 inlined, hot constant buffer words as push constants | Mali, Adreno | PanVK; Turnip (Adreno 643) | #563, #579 | `LARECOMP_VK_PUSH_CB`, `LARECOMP_VK_INLINE_C1` |
+| c1 inlined, hot constant buffer words as push constants (the words not on Qualcomm's own driver, peiikai/LASRecomp#779) | Mali, Adreno | PanVK; Turnip (Adreno 643) | #563, #579 | `LARECOMP_VK_PUSH_CB`, `LARECOMP_VK_INLINE_C1` |
 | Fragment quad shuffles through derivatives (no subgroup operations in fragment shaders) | drivers that list subgroups for compute only (Turnip on Adreno 6xx) | Turnip 26.0 / 26.2, Adreno 650 (Retroid Pocket 5): a GPU hang in Marin and Tarin's house without it | | `LARECOMP_VK_QUAD_DERIV` |
 | Fragment quad shuffles as subgroup quad swaps (helper invocations take part; general shuffles don't promise that). Other fragment shuffles are the lane's own value (the materials' warp-wide light mask) | drivers with quad operations in fragment shaders | RADV, Mesa 26.3.1, RX 9070 XT: white dots along triangle edges after the Ganondorf fight without both (quad swaps alone left them) | #147 | `LARECOMP_VK_QUAD_OPS` |
 | One submission per command list (no 8-pass chunks) | Adreno | Turnip 26.0, Adreno 650: a GPU hang at 720p in the opening's bloom passes with chunks; house at 720p 19.5 -> 17.0 ms | | `LARECOMP_CHUNK_PASSES` |
@@ -44,7 +44,7 @@ Notes:
 
 - The Adreno defaults were measured on Turnip (Mesa) only. Qualcomm's own Windows and Android drivers are untested.
   Signs to watch for there: wrong lighting or colours, black or flickering objects, a crash while building
-  pipelines. Try `LARECOMP_VK_PUSH_CB=0` first.
+  pipelines. The push constant words are off there by default (`LARECOMP_VK_PUSH_CB=1` turns them on).
 - The shader and pipeline caches key on the shader text, so switching a shader default rebuilds those shaders once.
 
 ## Adding a default

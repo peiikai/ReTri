@@ -654,6 +654,11 @@ public class ReTriActivity extends SDLActivity {
         });
     }
 
+    // The setup or a shader preparation begins and ends, on its own thread (runtime/ui/launcher.mm KeepAwake): it goes
+    // on in the background
+    public void workStarted() { PlayService.work(this, true); }
+    public void workEnded() { PlayService.work(this, false); }
+
     @Override
     protected void onDestroy() {
         if (battery != null) unregisterReceiver(battery);
