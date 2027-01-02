@@ -151,6 +151,7 @@ extern bool maxwell_glsl_structured;  // (the backend's default for this GPU: LA
 // RTX 50 driver (621.40) lost the device with an invalid instruction pointer in the Gerudo boss's spinning attack.
 extern bool maxwell_glsl_bra_if;
 extern bool maxwell_glsl_push;  // (the backend's default: c1 inlined + push constants; LARECOMP_VK_INLINE_C1 / _PUSH_CB override)
+extern bool maxwell_glsl_push_cb;  // (the push constants part of that default: false on Qualcomm's own driver)
 bool maxwell_push_on(void);     // (constant buffer words are promoted to push constants: that default, or LARECOMP_VK_PUSH_CB; asked once the backend has set it)
 // (GLSL) fmin / fmax / saturate as the GPU's own min / max / clamp instead of the helpers that test for NaN: for GPUs
 // whose min / max return the operand that isn't NaN and whose clamp to [0, 1] saturates NaN to 0 (Adreno, as D3D
@@ -186,8 +187,9 @@ extern bool maxwell_glsl_late_depth;
 // lock). GLSL with LARECOMP_VK_INLINE_C1=1: statically indexed c1 reads become literals (no buffer load).
 extern const uint8_t *maxwell_const_data;
 extern uint32_t maxwell_const_size;
-// LARECOMP_VK_PUSH_CB: the fragment shader's push words start at maxwell_push_base (bytes: after the vertex shader's),
-// at most maxwell_push_cap words in all (set by the caller around maxwell_translate)
+// LARECOMP_VK_PUSH_CB: a stage's push words start at maxwell_push_base (bytes; vertex: 0, lazy chunks: after GDirect;
+// fragment: after the vertex shader's), and the push constants end at maxwell_push_cap words, GDirect's included (set by
+// the caller around maxwell_translate)
 extern uint32_t maxwell_push_base, maxwell_push_cap;
 // (GLSL / Vulkan) No heap import (panvk, Honeykrisp: no VK_EXT_external_memory_host, issue #483): every stage reaches
 // its storage buffers through the address table (GMap / GFast, as compute does), which points into copies of the

@@ -398,6 +398,14 @@ class Module:
                     if not entry <= t < end:
                         raise ValueError(f'hook {a:#x}: target {t:#x} is outside its function')
                     labels.add(t)
+        # A branch back at a that only waits for another thread: a few instructions in a row that read a value with LDAR,
+        # to be read again until it changes. Nothing in such a loop is a reboot's safe point (runtime/kernel.c), and the
+        # thread it waits for may have been stopped already, so the way back becomes one.
+        def spins(a, t):
+            if not entry <= t < a or a - t > 16:
+                return False
+            return (all(self.lift(x).kind == 'op' for x in range(t, a, 4)) and
+                    any(self.word(x) & 0x3ffffc00 == 0x08dffc00 for x in range(t, a, 4)))
         last = None
         for a in range(entry, end, 4):
             ins = self.lift(a)
@@ -440,7 +448,8 @@ class Module:
             elif k == 'b':
                 out.append('    ' + jump(ins.target))
             elif k == 'bcond':
-                out.append(f'    if ({ins.cond}) {{ {jump(ins.target)} }}')
+                wait = 'extern void rt_unwind_point(void); rt_unwind_point(); ' if spins(a, ins.target) else ''
+                out.append(f'    if ({ins.cond}) {{ {wait}{jump(ins.target)} }}')
             elif k == 'bl':
                 t = ins.target
                 if self.in_text(t):
