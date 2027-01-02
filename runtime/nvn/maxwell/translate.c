@@ -32,6 +32,7 @@ bool maxwell_glsl_bra_if;  // predicated forward skips as an `if` by default (ex
 bool maxwell_glsl_fast_minmax;  // the GPU's min / max / clamp for fmin / fmax / saturate (exec.c: Android)
 bool maxwell_glsl_image_stores;  // compute SUST.B as storage image stores (exec.c: shaderStorageImageWriteWithoutFormat)
 bool maxwell_glsl_push;  // c1 inlined + push constants by default (exec.c: Mali, Adreno)
+bool maxwell_glsl_push_cb = true;  // the push constants part of it (exec.c: not on Qualcomm's own driver)
 bool maxwell_glsl_tint_branch;  // the recolour code behind a specialization constant (exec.c: Adreno, Mali)
 bool maxwell_glsl_quad_deriv;  // fragment quad xor shuffles through derivatives (exec.c: no subgroups in fragment shaders)
 bool maxwell_glsl_late_depth;  // fragment shaders that discard write gl_FragDepth (exec.c: Turnip on Adreno 7xx and later)
@@ -2489,7 +2490,7 @@ static bool glsl_early_tests(const Ctx *c) {
 uint32_t maxwell_push_base, maxwell_push_cap = 64;
 bool maxwell_push_on(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("LARECOMP_VK_PUSH_CB"); on = e ? atoi(e) != 0 : maxwell_glsl_push; }
+    if (on < 0) { const char *e = getenv("LARECOMP_VK_PUSH_CB"); on = e ? atoi(e) != 0 : maxwell_glsl_push && maxwell_glsl_push_cb; }
     return on;
 }
 static void push_promote(Ctx *c, Str *body) {
